@@ -9,6 +9,10 @@
 //
 // Prefab tips: the model's pivot should be at road level (its bottom),
 // and it should be about 1.6 wide so it fills one lane.
+//
+// Pictures on walls: drag images into "Wall Images" (import them with
+// Texture Type = Default). Each plain wall box then shows one of them,
+// for example a funny face. Tall pictures (about 2:3) fit the box best.
 
 using UnityEngine;
 
@@ -25,6 +29,9 @@ public class ObstacleSpawner : MonoBehaviour
     public GameObject[] highPrefabs;      // duck under these
     public GameObject[] wallPrefabs;      // drive around these (other cars, cones...)
     public float prefabYRotation = 0f;    // use 180 if models face the wrong way
+
+    [Header("Pictures on plain wall boxes (optional)")]
+    public Texture2D[] wallImages;        // one is picked at random for each wall box
 
     private float distanceSinceSpawn = 0f;
     private Transform container;          // all obstacles are kept under this object
@@ -106,7 +113,13 @@ public class ObstacleSpawner : MonoBehaviour
         block.transform.SetParent(container);
         block.transform.position = new Vector3(x, centerY, spawnZ);
         block.transform.localScale = size;
-        block.GetComponent<Renderer>().material.color = color;
+        Material material = block.GetComponent<Renderer>().material;
+        material.color = color;
+        if (kind == 2 && wallImages != null && wallImages.Length > 0)
+        {
+            material.mainTexture = wallImages[Random.Range(0, wallImages.Length)];
+            material.color = Color.white;                  // show the picture's real colors
+        }
         block.GetComponent<Collider>().isTrigger = true;   // so it calls OnTriggerEnter on the player
         return block;
     }

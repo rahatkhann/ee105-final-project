@@ -27,10 +27,12 @@ public class PlayerController : MonoBehaviour
     [Header("Duck")]
     public float duckTime = 0.6f;         // seconds staying low
     public float duckScale = 0.5f;        // 0.5 = half height
+    public float fastFallSpeed = 3f;      // DUCK in the air: come down this many times faster
 
     private int lane = 1;                 // 0 = left, 1 = middle, 2 = right
     private float jumpTimer = -1f;        // below 0 means "not jumping"
     private float duckTimer = -1f;        // below 0 means "not ducking"
+    private bool duckAfterLanding = false; // DUCK was pressed in the air
     private const float standingHeight = 1f;
     private Transform carVisual;          // the part you see
 
@@ -121,6 +123,7 @@ public class PlayerController : MonoBehaviour
         lane = 1;
         jumpTimer = -1f;
         duckTimer = -1f;
+        duckAfterLanding = false;
         transform.localScale = new Vector3(1f, standingHeight, 1f);
         transform.position = new Vector3(0f, standingHeight / 2f, 0f);
         if (carVisual != null) carVisual.localRotation = Quaternion.identity;
@@ -129,14 +132,25 @@ public class PlayerController : MonoBehaviour
     void HandleCommand(string command)
     {
         if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
+        // The tilt that started (or un-paused) the run should not also jump.
+        if (Time.frameCount == GameManager.Instance.StartFrame) return;
 
         bool onGround = jumpTimer < 0f;
-        bool ducking = duckTimer >= 0f;
 
         if (command == "LEFT")  lane = Mathf.Max(0, lane - 1);
         if (command == "RIGHT") lane = Mathf.Min(2, lane + 1);
-        if (command == "JUMP" && onGround && !ducking) jumpTimer = 0f;
-        if (command == "DUCK" && onGround && !ducking) duckTimer = 0f;
+
+        if (command == "JUMP" && onGround)
+        {
+            duckTimer = -1f;              // stand up right away and jump
+            jumpTimer = 0f;
+        }
+
+        if (command == "DUCK")
+        {
+            if (onGround) duckTimer = 0f;          // duck now (or keep ducking longer)
+            else duckAfterLanding = true;          // in the air: fall fast, then duck
+        }
     }
 
     void Update()
@@ -147,9 +161,23 @@ public class PlayerController : MonoBehaviour
         float jumpOffset = 0f;
         if (jumpTimer >= 0f)
         {
-            jumpTimer += Time.deltaTime;
+            // After DUCK in the air, the way down goes faster.
+            bool goingDown = jumpTimer > jumpTime * 0.5f;
+            float rate = (duckAfterLanding && goingDown) ? fastFallSpeed : 1f;
+            // Still going up? Flip to the same height on the way down (no jump in height).
+            if (duckAfterLanding && !goingDown) jumpTimer = jumpTime - jumpTimer;
+            jumpTimer += Time.deltaTime * rate;
+
             float t = jumpTimer / jumpTime;            // goes from 0 to 1 during the jump
-            if (t >= 1f) jumpTimer = -1f;              // landed
+            if (t >= 1f)
+            {
+                jumpTimer = -1f;                       // landed
+                if (duckAfterLanding)
+                {
+                    duckAfterLanding = false;
+                    duckTimer = 0f;
+                }
+            }
             else jumpOffset = 4f * jumpHeight * t * (1f - t);
         }
 

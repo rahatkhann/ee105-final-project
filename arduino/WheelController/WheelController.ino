@@ -14,6 +14,7 @@
       d        turn debug angle printing on / off (for the Serial Plotter)
       p        print the current calibration values again
       L,....   load calibration values (paste the "L," line printed earlier)
+      x        crash feedback: red LED + vibration motor (the game sends this)
 
   NO HARD-CODED AXES
     The sketch does not assume which board axis points where. During
@@ -74,6 +75,13 @@ const float CAL_MIN_RANGE_DEG        = 10.0f;  // each pose must be this far fro
 
 // ---- Debug printing ----
 const unsigned long DEBUG_PRINT_MS = 20;       // 20 ms = 50 lines per second
+
+// ---- Crash feedback (the game sends 'x' when the player crashes) ----
+// The red part of the board's RGB LED always flashes.
+// VIBRATION_PIN is the Arduino pin that drives the MOSFET gate of the
+// vibration motor circuit. Leave it at -1 until that circuit is wired up.
+const int VIBRATION_PIN = -1;
+const unsigned long CRASH_FEEDBACK_MS = 400;
 
 // ---- Keys for the optional USB keyboard mode ----
 const char KEY_FOR_LEFT  = 'a';
@@ -174,6 +182,9 @@ float tiltDeg = 0;
 
 unsigned long lastSampleMicros = 0;
 unsigned long lastDebugPrintMs = 0;
+
+bool crashFeedbackOn = false;
+unsigned long crashFeedbackStartMs = 0;
 
 // Calibration working data
 Pose calPose = POSE_NEUTRAL;
@@ -755,6 +766,43 @@ void readButtons() {
 }
 
 // =====================================================================
+//  CRASH FEEDBACK  (non-blocking: turned on, then off after a while)
+// =====================================================================
+
+// The RGB LED on the Nano 33 BLE is "active low": LOW = on, HIGH = off.
+void setCrashOutputs(bool on) {
+#ifdef LEDR
+  digitalWrite(LEDR, on ? LOW : HIGH);
+#endif
+  if (VIBRATION_PIN >= 0) {
+    digitalWrite(VIBRATION_PIN, on ? HIGH : LOW);   // HIGH turns the MOSFET on
+  }
+}
+
+void setupCrashOutputs() {
+#ifdef LEDR
+  pinMode(LEDR, OUTPUT);
+#endif
+  if (VIBRATION_PIN >= 0) {
+    pinMode(VIBRATION_PIN, OUTPUT);
+  }
+  setCrashOutputs(false);
+}
+
+void startCrashFeedback() {
+  crashFeedbackOn = true;
+  crashFeedbackStartMs = millis();
+  setCrashOutputs(true);
+}
+
+void updateCrashFeedback() {
+  if (crashFeedbackOn && millis() - crashFeedbackStartMs >= CRASH_FEEDBACK_MS) {
+    crashFeedbackOn = false;
+    setCrashOutputs(false);
+  }
+}
+
+// =====================================================================
 //  DEBUG OUTPUT  (for the Arduino Serial Plotter)
 // =====================================================================
 
@@ -818,6 +866,8 @@ void handleCommandLine(char *line) {
     printCalibration();
   } else if (command == 'L' || command == 'l') {
     loadCalibrationLine(line);
+  } else if (command == 'x' || command == 'X') {
+    startCrashFeedback();
   }
 }
 
@@ -870,6 +920,7 @@ float secondsSinceLastSample() {
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
+  setupCrashOutputs();
 
 #if USE_SAVED_CALIBRATION
   // Saved values: do not wait long, the game may open the port later.
@@ -886,7 +937,7 @@ void setup() {
       delay(1000);
     }
   }
-  Serial.println("# Wheel controller ready. Commands: c = calibrate, d = debug, p = print");
+  Serial.println("# Wheel controller ready. Commands: c = calibrate, d = debug, p = print, x = crash test");
 
   lastSampleMicros = micros();
 
@@ -903,6 +954,7 @@ void setup() {
 void loop() {
   handleSerialInput();
   readButtons();
+  updateCrashFeedback();
 
   Vec3 accel;
   Vec3 gyro;
