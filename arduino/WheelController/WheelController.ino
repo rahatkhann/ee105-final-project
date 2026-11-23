@@ -1,8 +1,10 @@
 /*
   WheelController.ino  --  EE 105 steering wheel, sketch (b): calibration + events
 
-  Board:   Arduino Nano 33 BLE Sense Rev2 (BMI270 accel + gyro)
-  Library: Arduino_BMI270_BMM150
+  Board:   Arduino Nano 33 BLE Sense (LSM9DS1 accel + gyro), the one on the
+           EE 105 demo board. (A Rev2 board has a BMI270 instead: change
+           the #include below to "Arduino_BMI270_BMM150.h".)
+  Library: Arduino_LSM9DS1  (install it from the Library Manager)
 
   What it sends to the PC (USB Serial, 115200 baud), one line per event:
       LEFT   RIGHT   JUMP   DUCK        (later also START, PAUSE, END)
@@ -14,6 +16,7 @@
       d        turn debug angle printing on / off (for the Serial Plotter)
       p        print the current calibration values again
       L,....   load calibration values (paste the "L," line printed earlier)
+      x        crash feedback: red LED + vibration motor (the game sends this)
 
   NO HARD-CODED AXES
     The sketch does not assume which board axis points where. During
@@ -21,7 +24,7 @@
     out the wheel's axes from that. See finishCalibration().
 */
 
-#include "Arduino_BMI270_BMM150.h"
+#include <Arduino_LSM9DS1.h>
 
 // =====================================================================
 //  SETTINGS  (everything you may want to tune is here)
@@ -30,7 +33,7 @@
 // ---- Feature switches (1 = on, 0 = off) ----
 #define USE_TILT_FOR_JUMP_DUCK 1   // 0 = tilt is ignored (buttons do JUMP/DUCK)
 #define USE_USB_KEYBOARD       0   // 1 = also press A/D/W/S as a USB keyboard
-#define USE_SAVED_CALIBRATION  0   // 1 = use SAVED_CALIBRATION below at boot
+#define USE_SAVED_CALIBRATION  1   // 1 = use SAVED_CALIBRATION below at boot
 #define DEBUG_ON_AT_BOOT       0   // 1 = start with debug angle printing on
 
 const unsigned long SERIAL_BAUD = 115200;
@@ -58,22 +61,28 @@ const float ACCEL_TRUST_MIN_G = 0.85f;
 const float ACCEL_TRUST_MAX_G = 1.15f;
 
 // ---- Sample timing ----
-// The library sets the BMI270 to about 100 Hz and has no function to change
-// it, so there is no sample-rate setting here. The code measures the real
-// time between samples (dt). This is only a safety limit on dt.
+// The LSM9DS1 makes about 119 samples per second. The code measures the
+// real time between samples (dt). This is only a safety limit on dt.
 const float MAX_SAMPLE_DT_S = 0.05f;
 
 // ---- Calibration ----
 const unsigned long CAL_GET_READY_MS = 1500;   // time to read the prompt
 const unsigned long CAL_STILL_MS     = 600;    // must be still this long first
 const unsigned long CAL_AVERAGE_MS   = 1500;   // then average for this long
-const float CAL_STILL_GYRO_DPS       = 8.0f;   // "still" = slower than this
-const float CAL_STILL_ACCEL_G        = 0.08f;  // "still" = within this of 1 g
+const float CAL_STILL_GYRO_DPS       = 25.0f;  // "still" = slower than this
+const float CAL_STILL_ACCEL_G        = 0.2f;   // "still" = within this of 1 g
 const float CAL_MIN_POSE_CHANGE_DEG  = 12.0f;  // new pose must differ this much
 const float CAL_MIN_RANGE_DEG        = 10.0f;  // each pose must be this far from neutral
 
 // ---- Debug printing ----
 const unsigned long DEBUG_PRINT_MS = 20;       // 20 ms = 50 lines per second
+
+// ---- Crash feedback (the game sends 'x' when the player crashes) ----
+// The red part of the board's RGB LED always flashes.
+// VIBRATION_PIN is the Arduino pin that drives the MOSFET gate of the
+// vibration motor circuit. Leave it at -1 until that circuit is wired up.
+const int VIBRATION_PIN = -1;
+const unsigned long CRASH_FEEDBACK_MS = 400;
 
 // ---- Keys for the optional USB keyboard mode ----
 const char KEY_FOR_LEFT  = 'a';
@@ -127,17 +136,19 @@ enum Pose { POSE_NEUTRAL, POSE_LEFT, POSE_RIGHT, POSE_UP, POSE_DOWN, POSE_COUNT 
 //  Paste it here and set USE_SAVED_CALIBRATION to 1 to skip calibrating.
 //  (The nRF52840 has no EEPROM, so the values live in the code instead.)
 // =====================================================================
+// Measured on our demo board (Nov 22, 2026). Recalibrate (type c) if the
+// board is mounted differently, for example inside the 3D printed wheel.
 const Calibration SAVED_CALIBRATION = {
-  { 0.0f, 0.0f, 0.0f },   // gyroBias
-  { 0.0f, 0.0f, 1.0f },   // axisWheel
-  { 0.0f, 1.0f, 0.0f },   // axisUp
-  -40.0f,                 // steerLeftDeg
-  40.0f,                  // steerRightDeg
-  0.0f,                   // tiltNeutralDeg
-  30.0f,                  // tiltUpDeg
-  -30.0f,                 // tiltDownDeg
-  1.0f,                   // steerGyroSign
-  1.0f                    // tiltGyroSign
+  { 0.2448f, 0.6810f, 1.7294f },     // gyroBias
+  { 0.0293f, 0.0379f, -0.9989f },    // axisWheel
+  { -0.9995f, -0.0082f, -0.0296f },  // axisUp
+  -90.9126f,                         // steerLeftDeg
+  93.2326f,                          // steerRightDeg
+  -0.0000f,                          // tiltNeutralDeg
+  40.9819f,                          // tiltUpDeg
+  -83.7232f,                         // tiltDownDeg
+  1.0000f,                           // steerGyroSign
+  -1.0000f                           // tiltGyroSign
 };
 
 // =====================================================================
@@ -174,6 +185,9 @@ float tiltDeg = 0;
 
 unsigned long lastSampleMicros = 0;
 unsigned long lastDebugPrintMs = 0;
+
+bool crashFeedbackOn = false;
+unsigned long crashFeedbackStartMs = 0;
 
 // Calibration working data
 Pose calPose = POSE_NEUTRAL;
@@ -464,13 +478,16 @@ void finishCalibration() {
   Vec3 gLeft = vecUnit(poseAccel[POSE_LEFT]);
   Vec3 gRight = vecUnit(poseAccel[POSE_RIGHT]);
 
-  // 1) Steering axis. Turning left -> right rotates gravity around the
-  //    wheel axis, so the wheel axis is at 90 degrees to both gravity
-  //    readings. The cross product gives exactly that direction.
-  //    (Because of the order LEFT x RIGHT, "right" comes out positive.)
-  Vec3 wheelAxis = vecCross(gLeft, gRight);
-  if (vecLength(wheelAxis) < 0.2f) {
-    calibrationFailed("LEFT and RIGHT poses are too close together.");
+  // 1) Steering axis. Turning the wheel rotates gravity around the wheel
+  //    axis, so the wheel axis is at 90 degrees to the gravity readings.
+  //    The cross product gives exactly that direction. We use two of them,
+  //    LEFT x NEUTRAL and NEUTRAL x RIGHT, and add them. (LEFT x RIGHT alone
+  //    fails when the wheel is turned about 90 degrees each way, because
+  //    LEFT and RIGHT then point in opposite directions.)
+  //    Because of this order, "right" comes out positive.
+  Vec3 wheelAxis = vecAdd(vecCross(gLeft, gNeutral), vecCross(gNeutral, gRight));
+  if (vecLength(wheelAxis) < 0.3f) {
+    calibrationFailed("LEFT/RIGHT turns were too small.");
     return;
   }
   wheelAxis = vecUnit(wheelAxis);
@@ -562,6 +579,16 @@ void updateCalibration(Vec3 accel, Vec3 gyro, float dt) {
   bool still = isStill(accel, gyroNoBias);
   if (!still) {
     calStillSinceMs = now;
+  }
+
+  // Once a second, show what the sensor sees, so you can tell why a pose
+  // is not being captured (too much shaking, or the sensor not reading).
+  static unsigned long lastStatusMs = 0;
+  if (calPhase == PHASE_WAIT_FOR_STILL && now - lastStatusMs >= 1000) {
+    lastStatusMs = now;
+    Serial.print("#   gyro = ");  Serial.print(vecLength(gyroNoBias), 1);
+    Serial.print(" dps, accel = "); Serial.print(vecLength(accel), 2);
+    Serial.println(" g");
   }
 
   if (calPhase == PHASE_WAIT_FOR_STILL) {
@@ -755,6 +782,43 @@ void readButtons() {
 }
 
 // =====================================================================
+//  CRASH FEEDBACK  (non-blocking: turned on, then off after a while)
+// =====================================================================
+
+// The RGB LED on the Nano 33 BLE is "active low": LOW = on, HIGH = off.
+void setCrashOutputs(bool on) {
+#ifdef LEDR
+  digitalWrite(LEDR, on ? LOW : HIGH);
+#endif
+  if (VIBRATION_PIN >= 0) {
+    digitalWrite(VIBRATION_PIN, on ? HIGH : LOW);   // HIGH turns the MOSFET on
+  }
+}
+
+void setupCrashOutputs() {
+#ifdef LEDR
+  pinMode(LEDR, OUTPUT);
+#endif
+  if (VIBRATION_PIN >= 0) {
+    pinMode(VIBRATION_PIN, OUTPUT);
+  }
+  setCrashOutputs(false);
+}
+
+void startCrashFeedback() {
+  crashFeedbackOn = true;
+  crashFeedbackStartMs = millis();
+  setCrashOutputs(true);
+}
+
+void updateCrashFeedback() {
+  if (crashFeedbackOn && millis() - crashFeedbackStartMs >= CRASH_FEEDBACK_MS) {
+    crashFeedbackOn = false;
+    setCrashOutputs(false);
+  }
+}
+
+// =====================================================================
 //  DEBUG OUTPUT  (for the Arduino Serial Plotter)
 // =====================================================================
 
@@ -818,6 +882,8 @@ void handleCommandLine(char *line) {
     printCalibration();
   } else if (command == 'L' || command == 'l') {
     loadCalibrationLine(line);
+  } else if (command == 'x' || command == 'X') {
+    startCrashFeedback();
   }
 }
 
@@ -843,13 +909,19 @@ void handleSerialInput() {
 //  IMU READING
 // =====================================================================
 
-// Returns true when a new accel + gyro sample was read.
+// Returns true when a new accelerometer sample was read. The gyro is read
+// whenever it has new data, and its latest value is used with each sample.
+Vec3 latestGyro = { 0, 0, 0 };
+
 bool readImu(Vec3 &accel, Vec3 &gyro) {
-  if (!IMU.accelerationAvailable() || !IMU.gyroscopeAvailable()) {
+  if (IMU.gyroscopeAvailable()) {
+    IMU.readGyroscope(latestGyro.x, latestGyro.y, latestGyro.z);   // degrees per second
+  }
+  if (!IMU.accelerationAvailable()) {
     return false;
   }
   IMU.readAcceleration(accel.x, accel.y, accel.z);   // in g
-  IMU.readGyroscope(gyro.x, gyro.y, gyro.z);         // in degrees per second
+  gyro = latestGyro;
   return true;
 }
 
@@ -870,6 +942,7 @@ float secondsSinceLastSample() {
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
+  setupCrashOutputs();
 
 #if USE_SAVED_CALIBRATION
   // Saved values: do not wait long, the game may open the port later.
@@ -886,7 +959,7 @@ void setup() {
       delay(1000);
     }
   }
-  Serial.println("# Wheel controller ready. Commands: c = calibrate, d = debug, p = print");
+  Serial.println("# Wheel controller ready. Commands: c = calibrate, d = debug, p = print, x = crash test");
 
   lastSampleMicros = micros();
 
@@ -903,6 +976,7 @@ void setup() {
 void loop() {
   handleSerialInput();
   readButtons();
+  updateCrashFeedback();
 
   Vec3 accel;
   Vec3 gyro;
