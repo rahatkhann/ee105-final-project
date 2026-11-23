@@ -1,8 +1,10 @@
 /*
   WheelController.ino  --  EE 105 steering wheel, sketch (b): calibration + events
 
-  Board:   Arduino Nano 33 BLE Sense Rev2 (BMI270 accel + gyro)
-  Library: Arduino_BMI270_BMM150
+  Board:   Arduino Nano 33 BLE Sense (LSM9DS1 accel + gyro), the one on the
+           EE 105 demo board. (A Rev2 board has a BMI270 instead: change
+           the #include below to "Arduino_BMI270_BMM150.h".)
+  Library: Arduino_LSM9DS1  (install it from the Library Manager)
 
   What it sends to the PC (USB Serial, 115200 baud), one line per event:
       LEFT   RIGHT   JUMP   DUCK        (later also START, PAUSE, END)
@@ -22,7 +24,7 @@
     out the wheel's axes from that. See finishCalibration().
 */
 
-#include "Arduino_BMI270_BMM150.h"
+#include <Arduino_LSM9DS1.h>
 
 // =====================================================================
 //  SETTINGS  (everything you may want to tune is here)
@@ -59,8 +61,8 @@ const float ACCEL_TRUST_MIN_G = 0.85f;
 const float ACCEL_TRUST_MAX_G = 1.15f;
 
 // ---- Sample timing ----
-// The sketch reads the sensor every 10 ms (see readImu). The code measures
-// the real time between samples (dt). This is only a safety limit on dt.
+// The LSM9DS1 makes about 119 samples per second. The code measures the
+// real time between samples (dt). This is only a safety limit on dt.
 const float MAX_SAMPLE_DT_S = 0.05f;
 
 // ---- Calibration ----
@@ -902,20 +904,19 @@ void handleSerialInput() {
 //  IMU READING
 // =====================================================================
 
-// Reads the sensor about 100 times per second. It does not wait for the
-// sensor's "new data" flags: on some boards those never turn on, and then
-// no sample would ever be read. Returns true when a sample was read.
-const unsigned long IMU_READ_INTERVAL_US = 10000;   // 10 ms = 100 Hz
-unsigned long lastImuReadMicros = 0;
+// Returns true when a new accelerometer sample was read. The gyro is read
+// whenever it has new data, and its latest value is used with each sample.
+Vec3 latestGyro = { 0, 0, 0 };
 
 bool readImu(Vec3 &accel, Vec3 &gyro) {
-  unsigned long nowMicros = micros();
-  if (nowMicros - lastImuReadMicros < IMU_READ_INTERVAL_US) {
+  if (IMU.gyroscopeAvailable()) {
+    IMU.readGyroscope(latestGyro.x, latestGyro.y, latestGyro.z);   // degrees per second
+  }
+  if (!IMU.accelerationAvailable()) {
     return false;
   }
-  lastImuReadMicros = nowMicros;
   IMU.readAcceleration(accel.x, accel.y, accel.z);   // in g
-  IMU.readGyroscope(gyro.x, gyro.y, gyro.z);         // in degrees per second
+  gyro = latestGyro;
   return true;
 }
 

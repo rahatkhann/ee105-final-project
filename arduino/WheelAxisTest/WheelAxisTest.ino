@@ -3,11 +3,11 @@
 
   What it does:
     Prints raw accelerometer (g) and gyroscope (deg/s) values so you can
-    1) check the BMI270 works, and
+    1) check the IMU (LSM9DS1) works, and
     2) see which board axis points where inside the wheel.
 
-  Board:   Arduino Nano 33 BLE Sense Rev2
-  Library: Arduino_BMI270_BMM150  (install it from the Library Manager)
+  Board:   Arduino Nano 33 BLE Sense (LSM9DS1), the one on the EE 105 demo board
+  Library: Arduino_LSM9DS1  (install it from the Library Manager)
 
   How to read the numbers:
     - Accelerometer: when the board is still, the axis that points UP
@@ -20,7 +20,7 @@
   or Tools > Serial Monitor to read the numbers.
 */
 
-#include "Arduino_BMI270_BMM150.h"
+#include <Arduino_LSM9DS1.h>
 
 // ---------------- Settings ----------------
 const unsigned long SERIAL_BAUD = 115200;
@@ -39,8 +39,7 @@ void setup() {
   }
 
   if (!IMU.begin()) {
-    // If you see this, check that the board is really a Rev2 and that the
-    // Arduino_BMI270_BMM150 library is installed.
+    // If you see this, check that the Arduino_LSM9DS1 library is installed.
     while (true) {
       Serial.println("# ERROR: IMU.begin() failed");
       delay(1000);
