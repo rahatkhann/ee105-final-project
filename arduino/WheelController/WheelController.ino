@@ -476,13 +476,16 @@ void finishCalibration() {
   Vec3 gLeft = vecUnit(poseAccel[POSE_LEFT]);
   Vec3 gRight = vecUnit(poseAccel[POSE_RIGHT]);
 
-  // 1) Steering axis. Turning left -> right rotates gravity around the
-  //    wheel axis, so the wheel axis is at 90 degrees to both gravity
-  //    readings. The cross product gives exactly that direction.
-  //    (Because of the order LEFT x RIGHT, "right" comes out positive.)
-  Vec3 wheelAxis = vecCross(gLeft, gRight);
-  if (vecLength(wheelAxis) < 0.2f) {
-    calibrationFailed("LEFT and RIGHT poses are too close together.");
+  // 1) Steering axis. Turning the wheel rotates gravity around the wheel
+  //    axis, so the wheel axis is at 90 degrees to the gravity readings.
+  //    The cross product gives exactly that direction. We use two of them,
+  //    LEFT x NEUTRAL and NEUTRAL x RIGHT, and add them. (LEFT x RIGHT alone
+  //    fails when the wheel is turned about 90 degrees each way, because
+  //    LEFT and RIGHT then point in opposite directions.)
+  //    Because of this order, "right" comes out positive.
+  Vec3 wheelAxis = vecAdd(vecCross(gLeft, gNeutral), vecCross(gNeutral, gRight));
+  if (vecLength(wheelAxis) < 0.3f) {
+    calibrationFailed("LEFT/RIGHT turns were too small.");
     return;
   }
   wheelAxis = vecUnit(wheelAxis);
