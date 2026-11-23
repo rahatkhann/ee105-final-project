@@ -33,7 +33,7 @@
 // ---- Feature switches (1 = on, 0 = off) ----
 #define USE_TILT_FOR_JUMP_DUCK 1   // 0 = tilt is ignored (buttons do JUMP/DUCK)
 #define USE_USB_KEYBOARD       0   // 1 = also press A/D/W/S as a USB keyboard
-#define USE_SAVED_CALIBRATION  0   // 1 = use SAVED_CALIBRATION below at boot
+#define USE_SAVED_CALIBRATION  1   // 1 = use SAVED_CALIBRATION below at boot
 #define DEBUG_ON_AT_BOOT       0   // 1 = start with debug angle printing on
 
 const unsigned long SERIAL_BAUD = 115200;
@@ -136,17 +136,19 @@ enum Pose { POSE_NEUTRAL, POSE_LEFT, POSE_RIGHT, POSE_UP, POSE_DOWN, POSE_COUNT 
 //  Paste it here and set USE_SAVED_CALIBRATION to 1 to skip calibrating.
 //  (The nRF52840 has no EEPROM, so the values live in the code instead.)
 // =====================================================================
+// Measured on our demo board (Nov 22, 2026). Recalibrate (type c) if the
+// board is mounted differently, for example inside the 3D printed wheel.
 const Calibration SAVED_CALIBRATION = {
-  { 0.0f, 0.0f, 0.0f },   // gyroBias
-  { 0.0f, 0.0f, 1.0f },   // axisWheel
-  { 0.0f, 1.0f, 0.0f },   // axisUp
-  -40.0f,                 // steerLeftDeg
-  40.0f,                  // steerRightDeg
-  0.0f,                   // tiltNeutralDeg
-  30.0f,                  // tiltUpDeg
-  -30.0f,                 // tiltDownDeg
-  1.0f,                   // steerGyroSign
-  1.0f                    // tiltGyroSign
+  { 0.2448f, 0.6810f, 1.7294f },     // gyroBias
+  { 0.0293f, 0.0379f, -0.9989f },    // axisWheel
+  { -0.9995f, -0.0082f, -0.0296f },  // axisUp
+  -90.9126f,                         // steerLeftDeg
+  93.2326f,                          // steerRightDeg
+  -0.0000f,                          // tiltNeutralDeg
+  40.9819f,                          // tiltUpDeg
+  -83.7232f,                         // tiltDownDeg
+  1.0000f,                           // steerGyroSign
+  -1.0000f                           // tiltGyroSign
 };
 
 // =====================================================================
