@@ -59,9 +59,8 @@ const float ACCEL_TRUST_MIN_G = 0.85f;
 const float ACCEL_TRUST_MAX_G = 1.15f;
 
 // ---- Sample timing ----
-// The library sets the BMI270 to about 100 Hz and has no function to change
-// it, so there is no sample-rate setting here. The code measures the real
-// time between samples (dt). This is only a safety limit on dt.
+// The sketch reads the sensor every 10 ms (see readImu). The code measures
+// the real time between samples (dt). This is only a safety limit on dt.
 const float MAX_SAMPLE_DT_S = 0.05f;
 
 // ---- Calibration ----
@@ -903,13 +902,18 @@ void handleSerialInput() {
 //  IMU READING
 // =====================================================================
 
-// Returns true when a new sample was read. Only the accelerometer's
-// "new data" flag is checked: waiting for both flags at the same moment
-// can mean no sample is ever read. The gyro value is the latest one.
+// Reads the sensor about 100 times per second. It does not wait for the
+// sensor's "new data" flags: on some boards those never turn on, and then
+// no sample would ever be read. Returns true when a sample was read.
+const unsigned long IMU_READ_INTERVAL_US = 10000;   // 10 ms = 100 Hz
+unsigned long lastImuReadMicros = 0;
+
 bool readImu(Vec3 &accel, Vec3 &gyro) {
-  if (!IMU.accelerationAvailable()) {
+  unsigned long nowMicros = micros();
+  if (nowMicros - lastImuReadMicros < IMU_READ_INTERVAL_US) {
     return false;
   }
+  lastImuReadMicros = nowMicros;
   IMU.readAcceleration(accel.x, accel.y, accel.z);   // in g
   IMU.readGyroscope(gyro.x, gyro.y, gyro.z);         // in degrees per second
   return true;
