@@ -68,8 +68,8 @@ const float MAX_SAMPLE_DT_S = 0.05f;
 const unsigned long CAL_GET_READY_MS = 1500;   // time to read the prompt
 const unsigned long CAL_STILL_MS     = 600;    // must be still this long first
 const unsigned long CAL_AVERAGE_MS   = 1500;   // then average for this long
-const float CAL_STILL_GYRO_DPS       = 8.0f;   // "still" = slower than this
-const float CAL_STILL_ACCEL_G        = 0.08f;  // "still" = within this of 1 g
+const float CAL_STILL_GYRO_DPS       = 25.0f;  // "still" = slower than this
+const float CAL_STILL_ACCEL_G        = 0.2f;   // "still" = within this of 1 g
 const float CAL_MIN_POSE_CHANGE_DEG  = 12.0f;  // new pose must differ this much
 const float CAL_MIN_RANGE_DEG        = 10.0f;  // each pose must be this far from neutral
 
@@ -575,6 +575,16 @@ void updateCalibration(Vec3 accel, Vec3 gyro, float dt) {
     calStillSinceMs = now;
   }
 
+  // Once a second, show what the sensor sees, so you can tell why a pose
+  // is not being captured (too much shaking, or the sensor not reading).
+  static unsigned long lastStatusMs = 0;
+  if (calPhase == PHASE_WAIT_FOR_STILL && now - lastStatusMs >= 1000) {
+    lastStatusMs = now;
+    Serial.print("#   gyro = ");  Serial.print(vecLength(gyroNoBias), 1);
+    Serial.print(" dps, accel = "); Serial.print(vecLength(accel), 2);
+    Serial.println(" g");
+  }
+
   if (calPhase == PHASE_WAIT_FOR_STILL) {
     if (now - calPhaseStartMs < CAL_GET_READY_MS) {
       return;                               // give the user time to read
@@ -893,9 +903,11 @@ void handleSerialInput() {
 //  IMU READING
 // =====================================================================
 
-// Returns true when a new accel + gyro sample was read.
+// Returns true when a new sample was read. Only the accelerometer's
+// "new data" flag is checked: waiting for both flags at the same moment
+// can mean no sample is ever read. The gyro value is the latest one.
 bool readImu(Vec3 &accel, Vec3 &gyro) {
-  if (!IMU.accelerationAvailable() || !IMU.gyroscopeAvailable()) {
+  if (!IMU.accelerationAvailable()) {
     return false;
   }
   IMU.readAcceleration(accel.x, accel.y, accel.z);   // in g
