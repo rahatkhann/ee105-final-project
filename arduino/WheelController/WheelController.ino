@@ -762,20 +762,131 @@ void detectEvents() {
 }
 
 // =====================================================================
-//  BUTTONS  (teammate's Module 1 code goes here)
+//  BUTTONS  (Module 1 touch panel, S1 to S9)
 //
-//  This is called every time through loop(). Keep it non-blocking:
-//  read the analog pin, decide which button is pressed, debounce with
-//  millis(), then call for example:
-//      sendEvent("START", 0);
-//      sendEvent("PAUSE", 0);
-//      sendEvent("END", 0);
-//  If tilt is turned off (USE_TILT_FOR_JUMP_DUCK 0), buttons can also do:
-//      sendEvent("JUMP", KEY_FOR_JUMP);
-//      sendEvent("DUCK", KEY_FOR_DUCK);
+//  The 9 touch-panel buttons are one resistor network that feeds A0.
+//  Each button pulls A0 to a different voltage (numbers from the class
+//  firmware ee105_board.ino, "circuits" command). With no button pressed,
+//  A0 is floating and the readings jump around, so a press is a reading
+//  that stays steady.
+//
+//  The selector S10 must be on Module 1 (and the J7/J8 caps on the
+//  Module 1 end). The selector is read on A7; if it is not on Module 1
+//  the buttons are ignored, so a dead A0 never looks like a press.
+//
+//  Change what each button does in BUTTON_ACTION below. Every press also
+//  prints "# button S5 -> SELECT" so you can check which one is which
+//  (the game ignores '#' lines).
+//
+//  Default layout (if the panel is numbered left to right, top to bottom):
+//      S1 BACK     S2 UP/JUMP    S3 PAUSE
+//      S4 LEFT     S5 SELECT     S6 RIGHT
+//      S7 START    S8 DOWN/DUCK  S9 END
+//  JUMP/DUCK move up/down in the game menu and jump/duck while playing.
 // =====================================================================
+#define USE_BUTTONS 1
+
+const char *BUTTON_ACTION[9] = {
+  "BACK",  "JUMP",  "PAUSE",     // S1 S2 S3
+  "LEFT",  "SELECT", "RIGHT",    // S4 S5 S6
+  "START", "DUCK",  "END"        // S7 S8 S9
+};
+
+// Node voltages as 10-bit codes, sorted low to high (from ee105_board.ino).
+const int  BUTTON_CODE[9] = {   0,  249,  368,  420,  512,  604,  656,  775, 1023 };
+const int  BUTTON_NUM[9]  = {   9,    6,    3,    8,    5,    2,    7,    4,    1 };   // S number for each code
+
+const int BUTTON_PIN = A0;
+const int SELECTOR_PIN = A7;
+const float SELECTOR_MODULE1_MIN_V = 1.4f;     // Module 1 measured 1.8 to 1.9 V; varies by board
+const float SELECTOR_MODULE1_MAX_V = 2.4f;
+const int STEADY_COUNTS = 26;                   // max spread of a held button in one window (about 85 mV)
+const unsigned long BUTTON_SAMPLE_US = 2000;    // one reading every 2 ms
+const int SAMPLES_PER_WINDOW = 10;              // 10 x 2 ms = 20 ms (longer than one 60 Hz period)
+const int WINDOWS_TO_PRESS = 2;                 // same button in 2 windows in a row = pressed (debounce)
+const int WINDOWS_TO_RELEASE = 3;               // no button in 3 windows in a row = released
+
+// Window state (no delay(): the IMU keeps running while we read buttons).
+unsigned long lastButtonSampleUs = 0;
+int windowCount = 0, windowMin = 1023, windowMax = 0;
+long windowSum = 0;
+int candidateButton = 0, candidateWindows = 0;   // 0 = none, 1..9 = S number
+int heldButton = 0;                              // button already sent, waiting for release
+bool selectorOnModule1 = false;
+unsigned long lastSelectorCheckMs = 0;
+
+// Which S button a steady reading belongs to: nearest node voltage.
+int buttonFromCode(float code) {
+  int k = 0;
+  while (k < 8 && code > (BUTTON_CODE[k] + BUTTON_CODE[k + 1]) / 2.0f) k++;
+  return BUTTON_NUM[k];
+}
+
+void checkSelector() {
+  unsigned long now = millis();
+  if (now - lastSelectorCheckMs < 500 && lastSelectorCheckMs != 0) return;   // twice a second is plenty
+  lastSelectorCheckMs = now;
+  float volts = analogRead(SELECTOR_PIN) * (3.3f / 1023.0f);
+  bool onModule1 = volts > SELECTOR_MODULE1_MIN_V && volts < SELECTOR_MODULE1_MAX_V;
+  if (onModule1 != selectorOnModule1) {
+    selectorOnModule1 = onModule1;
+    Serial.println(onModule1 ? "# buttons on (selector on Module 1)" : "# buttons off (selector not on Module 1)");
+  }
+}
+
+void finishWindow() {
+  bool steady = (windowMax - windowMin) <= STEADY_COUNTS;
+  int seen = steady ? buttonFromCode(windowSum / (float)SAMPLES_PER_WINDOW) : 0;
+
+  if (seen == candidateButton) {
+    if (candidateWindows < 100) candidateWindows++;
+  } else {
+    candidateButton = seen;
+    candidateWindows = 1;
+  }
+
+  // Released: no button for a few windows in a row.
+  if (heldButton != 0 && candidateButton == 0 && candidateWindows >= WINDOWS_TO_RELEASE) {
+    heldButton = 0;
+  }
+  // Pressed: the same button for a few windows, and nothing held right now.
+  if (heldButton == 0 && candidateButton != 0 && candidateWindows >= WINDOWS_TO_PRESS) {
+    heldButton = candidateButton;
+    const char *action = BUTTON_ACTION[heldButton - 1];
+    Serial.print("# button S");
+    Serial.print(heldButton);
+    Serial.print(" -> ");
+    Serial.println(action);
+    if (mode == MODE_RUNNING && action[0] != 0) sendEvent(action, 0);
+  }
+}
+
 void readButtons() {
-  // TODO (teammate): add the voltage-divider button reading here.
+#if USE_BUTTONS
+  checkSelector();
+  if (!selectorOnModule1) {
+    heldButton = 0;
+    candidateButton = 0;
+    windowCount = 0;
+    return;
+  }
+
+  unsigned long nowUs = micros();
+  if (nowUs - lastButtonSampleUs < BUTTON_SAMPLE_US) return;
+  lastButtonSampleUs = nowUs;
+
+  int v = analogRead(BUTTON_PIN);
+  if (windowCount == 0) { windowMin = 1023; windowMax = 0; windowSum = 0; }
+  if (v < windowMin) windowMin = v;
+  if (v > windowMax) windowMax = v;
+  windowSum += v;
+  windowCount++;
+
+  if (windowCount >= SAMPLES_PER_WINDOW) {
+    finishWindow();
+    windowCount = 0;
+  }
+#endif
 }
 
 // =====================================================================
@@ -934,6 +1045,7 @@ float secondsSinceLastSample() {
 void setup() {
   Serial.begin(SERIAL_BAUD);
   setupCrashOutputs();
+  analogReadResolution(10);       // 0 to 1023, the same scale as the button voltages
 
 #if USE_SAVED_CALIBRATION
   // Saved values: do not wait long, the game may open the port later.
