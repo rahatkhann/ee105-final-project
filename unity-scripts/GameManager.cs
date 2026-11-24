@@ -150,7 +150,7 @@ public class GameManager : MonoBehaviour
 
         if (crashed && WheelInput.Instance != null)
         {
-            WheelInput.Instance.SendCrash();   // red LED + vibration motor on the wheel
+            WheelInput.Instance.SendCrash();   // flashes the red LED on the wheel
         }
         if (!crashed) gameOverTime -= restartDelay;   // ended on purpose: no wait needed
     }

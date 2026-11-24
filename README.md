@@ -24,9 +24,8 @@ EE 105 final project: demo board steering wheel controller for a Unity lane runn
 The bottom-left corner of the game says whether the wheel is connected.
 
 ## Crash feedback
-When the car crashes, Unity sends `x` to the Arduino. The red LED on the Arduino flashes.
-To buzz the vibration motor too, set `VIBRATION_PIN` in `WheelController.ino` to the pin
-that drives the MOSFET gate. You can test it by typing `x` in the Serial Monitor.
+When the car crashes, Unity sends `x` to the Arduino and its red LED flashes.
+You can test it by typing `x` in the Serial Monitor.
 
 ## Pictures on obstacles
 Drag images into **Wall Images** on the ObstacleSpawner. Each plain wall box shows one of them.

@@ -16,7 +16,7 @@
       d        turn debug angle printing on / off (for the Serial Plotter)
       p        print the current calibration values again
       L,....   load calibration values (paste the "L," line printed earlier)
-      x        crash feedback: red LED + vibration motor (the game sends this)
+      x        crash feedback: flash the red LED (the game sends this)
 
   NO HARD-CODED AXES
     The sketch does not assume which board axis points where. During
@@ -78,10 +78,7 @@ const float CAL_MIN_RANGE_DEG        = 10.0f;  // each pose must be this far fro
 const unsigned long DEBUG_PRINT_MS = 20;       // 20 ms = 50 lines per second
 
 // ---- Crash feedback (the game sends 'x' when the player crashes) ----
-// The red part of the board's RGB LED always flashes.
-// VIBRATION_PIN is the Arduino pin that drives the MOSFET gate of the
-// vibration motor circuit. Leave it at -1 until that circuit is wired up.
-const int VIBRATION_PIN = -1;
+// The red part of the board's RGB LED flashes for this long.
 const unsigned long CRASH_FEEDBACK_MS = 400;
 
 // ---- Keys for the optional USB keyboard mode ----
@@ -790,18 +787,12 @@ void setCrashOutputs(bool on) {
 #ifdef LEDR
   digitalWrite(LEDR, on ? LOW : HIGH);
 #endif
-  if (VIBRATION_PIN >= 0) {
-    digitalWrite(VIBRATION_PIN, on ? HIGH : LOW);   // HIGH turns the MOSFET on
-  }
 }
 
 void setupCrashOutputs() {
 #ifdef LEDR
   pinMode(LEDR, OUTPUT);
 #endif
-  if (VIBRATION_PIN >= 0) {
-    pinMode(VIBRATION_PIN, OUTPUT);
-  }
   setCrashOutputs(false);
 }
 

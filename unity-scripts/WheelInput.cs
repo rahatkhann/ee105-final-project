@@ -352,7 +352,7 @@ public class WheelInput : MonoBehaviour
         SendToWheel("c");
     }
 
-    // Tells the wheel to flash its red LED and buzz the vibration motor.
+    // Tells the wheel to flash its red LED.
     public void SendCrash()
     {
         SendToWheel("x");
