@@ -73,11 +73,12 @@ public class WheelInput : MonoBehaviour
     // Runs on a background thread so a slow serial port never freezes the game.
     void ReadLoop()
     {
-        while (keepReading)
+        SerialPort p = port;             // own copy, because OnDisable sets 'port' to null
+        while (keepReading && p != null)
         {
             try
             {
-                string line = port.ReadLine();
+                string line = p.ReadLine();
                 lines.Enqueue(line);
             }
             catch (TimeoutException)
@@ -124,7 +125,8 @@ public class WheelInput : MonoBehaviour
     bool IsKnownCommand(string word)
     {
         return word == "LEFT" || word == "RIGHT" || word == "JUMP" || word == "DUCK" ||
-               word == "START" || word == "PAUSE" || word == "END";
+               word == "START" || word == "PAUSE" || word == "END" ||
+               word == "UP" || word == "DOWN" || word == "SELECT" || word == "BACK";   // menu buttons (Module 1)
     }
 
     // Keyboard keys do the same thing as the wheel.
@@ -137,6 +139,7 @@ public class WheelInput : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Return)) Send("START");
         if (Input.GetKeyDown(KeyCode.P))      Send("PAUSE");
         if (Input.GetKeyDown(KeyCode.Escape)) Send("END");
+        if (Input.GetKeyDown(KeyCode.Backspace)) Send("BACK");
     }
 
     void Send(string command)
