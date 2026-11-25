@@ -18,6 +18,7 @@
 // Text is only rebuilt when it changes, so OnGUI makes no garbage each frame.
 
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -230,8 +231,8 @@ public class GameManager : MonoBehaviour
         ApplyEffects();
     }
 
-    void OnEnable()  { WheelInput.OnCommand += HandleCommand; }
-    void OnDisable() { WheelInput.OnCommand -= HandleCommand; Time.timeScale = 1f; }
+    void OnEnable()  { WheelInput.OnCommand += HandleCommand; WheelInput.OnCalibrationDone += UseCalibratedAngles; }
+    void OnDisable() { WheelInput.OnCommand -= HandleCommand; WheelInput.OnCalibrationDone -= UseCalibratedAngles; Time.timeScale = 1f; }
 
     void OnDestroy()
     {
@@ -339,8 +340,22 @@ public class GameManager : MonoBehaviour
 
     // ---------------- commands ----------------
 
+    bool WheelIsCalibrating { get { return WheelInput.Instance != null && WheelInput.Instance.IsCalibrating; } }
+
+    // After every calibration: use the wheel's real trigger angles for the reminder.
+    void UseCalibratedAngles()
+    {
+        WheelInput wheel = WheelInput.Instance;
+        if (wheel == null) return;
+        if (wheel.LaneTurnDegrees > 0f) laneTurnDegrees = wheel.LaneTurnDegrees;
+        if (wheel.JumpTiltDegrees > 0f) jumpTiltDegrees = wheel.JumpTiltDegrees;
+        if (wheel.DuckTiltDegrees > 0f) duckTiltDegrees = wheel.DuckTiltDegrees;
+        if (CurrentState == State.Playing) runStartTime = Time.unscaledTime;   // show the reminder again
+    }
+
     void HandleCommand(string command)
     {
+        if (WheelIsCalibrating) return;      // the wheel is busy; the screen shows the steps
         switch (CurrentState)
         {
             case State.Menu:
@@ -492,6 +507,8 @@ public class GameManager : MonoBehaviour
     void Update()
     {
         UpdateAnimations();
+        // Calibrating in the middle of a run? Pause so the player does not crash.
+        if (IsPlaying && WheelIsCalibrating) SetPaused(true);
         if (!IsPlaying) return;
         Score += Time.deltaTime * 10f;     // 10 points per second survived
         CurrentSpeed = Mathf.Min(MaxSpeedNow, CurrentSpeed + GainNow * Time.deltaTime);
@@ -671,7 +688,7 @@ public class GameManager : MonoBehaviour
                 "  <color=#E85050>Red wall / long red train</color>  ->  change lane\n" +
                 "  Full-width bars cover every lane: you must jump or duck.\n\n" +
                 "<b>Keyboard</b>   A/D or arrows = lanes,  W/S = jump/duck,  P = pause,  Esc = end\n" +
-                "<b>Board buttons</b> (Module 1)   S2/S8 = up/jump, down/duck,  S4/S6 = left/right,  S5 = select,  S1 = back,  S3 = pause\n\n" +
+                "<b>Board buttons</b> (Module 1)   S2/S8 = up/jump, down/duck,  S4/S6 = left/right,  S5 = select,  S1 = back,  S3 = pause,  S7 = calibrate again\n\n" +
                 "<b>Tip</b>   Move the wheel as far as you did in calibration every time.";
         }
 
@@ -814,7 +831,47 @@ public class GameManager : MonoBehaviour
             float a = transitionFade * transitionFade * (3f - 2f * transitionFade);
             DrawPanel(new Rect(0f, 0f, w, h), new Color(0.02f, 0.03f, 0.07f, a));
         }
+        // The wheel's calibration steps, on top of everything.
+        if (WheelIsCalibrating)
+        {
+            drawAlpha = 1f;
+            DrawCalibration();
+        }
         drawAlpha = 1f;
+    }
+
+    // Shows the wheel's calibration prompts, so the Serial Monitor is not needed.
+    void DrawCalibration()
+    {
+        float w = Screen.width, h = Screen.height;
+        DrawPanel(new Rect(0f, 0f, w, h), new Color(0.02f, 0.03f, 0.07f, 0.82f));
+
+        float cardW = Mathf.Min(w * 0.9f, Mathf.Max(420f, h * 1.0f));
+        float cardH = Mathf.Min(h * 0.8f, titleStyle.fontSize * 1.6f + bodyStyle.fontSize * 12f);
+        Rect card = new Rect((w - cardW) * 0.5f, (h - cardH) * 0.5f, cardW, cardH);
+        DrawCard(card, new Color(0.08f, 0.10f, 0.16f, 0.95f));
+        float pad = bodyStyle.fontSize * 1.2f;
+
+        Rect title = new Rect(card.x, card.y + pad * 0.6f, card.width, titleStyle.fontSize * 1.3f);
+        ShadowLabel(title, "CALIBRATE THE WHEEL", hintStyle, new Color(1f, 0.82f, 0.25f));
+        float y = title.y + hintStyle.fontSize * 1.8f;
+        PlainLabel(new Rect(card.x + pad, y, card.width - pad * 2f, bodyStyle.fontSize * 2.6f),
+                   "Do each move the way you will play, and hold it still until it says \"captured\".",
+                   bodyStyle, new Color(1f, 1f, 1f, 0.75f));
+        y += bodyStyle.fontSize * 2.8f;
+
+        // The latest steps from the wheel. The newest one is the brightest.
+        IList<string> messages = WheelInput.Instance.RecentMessages;
+        for (int i = 0; i < messages.Count; i++)
+        {
+            bool newest = i == messages.Count - 1;
+            string text = messages[i];
+            Color c = newest ? Color.white : new Color(1f, 1f, 1f, 0.45f);
+            if (text.StartsWith("CALIBRATION FAILED")) c = new Color(1f, 0.5f, 0.45f);
+            else if (text == "captured") c = new Color(0.5f, 0.95f, 0.55f, newest ? 1f : 0.6f);
+            PlainLabel(new Rect(card.x + pad, y, card.width - pad * 2f, bodyStyle.fontSize * 2.4f), text, bodyStyle, c);
+            y += bodyStyle.fontSize * 2.0f;
+        }
     }
 
     // ---------------- HUD while playing ----------------
