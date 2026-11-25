@@ -33,7 +33,7 @@
 // ---- Feature switches (1 = on, 0 = off) ----
 #define USE_TILT_FOR_JUMP_DUCK 1   // 0 = tilt is ignored (buttons do JUMP/DUCK)
 #define USE_USB_KEYBOARD       0   // 1 = also press A/D/W/S as a USB keyboard
-#define USE_SAVED_CALIBRATION  1   // 1 = use SAVED_CALIBRATION below at boot
+#define USE_SAVED_CALIBRATION  0   // 0 = calibrate every time (the game shows the steps); 1 = use SAVED_CALIBRATION below
 #define DEBUG_ON_AT_BOOT       0   // 1 = start with debug angle printing on
 
 const unsigned long SERIAL_BAUD = 115200;
@@ -781,15 +781,16 @@ void detectEvents() {
 //  Default layout (if the panel is numbered left to right, top to bottom):
 //      S1 BACK     S2 UP/JUMP    S3 PAUSE
 //      S4 LEFT     S5 SELECT     S6 RIGHT
-//      S7 START    S8 DOWN/DUCK  S9 END
+//      S7 CAL      S8 DOWN/DUCK  S9 END
 //  JUMP/DUCK move up/down in the game menu and jump/duck while playing.
+//  CAL is handled here on the board: it starts a new calibration.
 // =====================================================================
 #define USE_BUTTONS 1
 
 const char *BUTTON_ACTION[9] = {
   "BACK",  "JUMP",  "PAUSE",     // S1 S2 S3
   "LEFT",  "SELECT", "RIGHT",    // S4 S5 S6
-  "START", "DUCK",  "END"        // S7 S8 S9
+  "CAL",   "DUCK",  "END"        // S7 S8 S9
 };
 
 // Node voltages as 10-bit codes, sorted low to high (from ee105_board.ino).
@@ -857,7 +858,11 @@ void finishWindow() {
     Serial.print(heldButton);
     Serial.print(" -> ");
     Serial.println(action);
-    if (mode == MODE_RUNNING && action[0] != 0) sendEvent(action, 0);
+    if (strcmp(action, "CAL") == 0) {
+      startCalibration();                      // calibrate again (works any time)
+    } else if (mode == MODE_RUNNING && action[0] != 0) {
+      sendEvent(action, 0);
+    }
   }
 }
 
@@ -1051,8 +1056,8 @@ void setup() {
   // Saved values: do not wait long, the game may open the port later.
   while (!Serial && millis() < 3000) { }
 #else
-  // Calibration needs a person reading the prompts, so wait for the
-  // Serial Monitor to be opened.
+  // Calibration needs a person reading the prompts, so wait until the
+  // game (or the Serial Monitor) opens the port. The game shows the steps.
   while (!Serial) { }
 #endif
 

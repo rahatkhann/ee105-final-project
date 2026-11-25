@@ -7,21 +7,38 @@ EE 105 final project: demo board steering wheel controller for a Unity lane runn
 - `unity-scripts` - the C# scripts in the Unity game (the full project is shared through Unity Version Control)
 - `python-test-game` - a quick pygame version for testing the wheel without Unity
 
-## Playing with the wheel (tested Nov 22)
+## Playing with the wheel
 1. In the Arduino IDE, install the **Arduino_LSM9DS1** library. The demo board's Arduino is a
    Nano 33 BLE Sense with an LSM9DS1 sensor (not the BMI270 library).
-2. Upload `WheelController.ino`. Our board's calibration is saved in the sketch, so it is ready at power-up.
-   If the board is mounted differently (for example in the 3D printed wheel), type `c` in the
-   Serial Monitor to recalibrate, then save the printed numbers into `SAVED_CALIBRATION`.
-3. Close the Serial Monitor (Unity needs the port).
-4. In Unity, on the **WheelInput** object: tick **Use Serial** and set **Port Name** (ours is COM4).
-5. Press Play, then Enter to start.
+2. Upload `WheelController.ino`, then close the Serial Monitor (Unity needs the port).
+3. In Unity, on the **WheelInput** object: tick **Use Serial** and set **Port Name** (ours is COM4).
+4. Press Play. The wheel calibrates **every time the game starts**, and the steps show on the
+   game screen. Hold each pose still until it says "captured". Press **C** (or **S7** on the board)
+   to calibrate again any time.
+5. The menu opens when calibration is done. The game's reminder angles update from the calibration.
 
 | Wheel | Keyboard | In the game |
 | --- | --- | --- |
-| Turn left / right (about 50 degrees) | A / D or arrows | Change lane |
-| Tilt top away | W or Up | Jump |
-| Tilt top toward you | S or Down | Duck |
-| | Enter / P / Esc | Start / pause / end |
+| Turn left / right | A / D or arrows | Change lane (also menu left/right) |
+| Tilt top away | W or Up | Jump (also menu up) |
+| Tilt top toward you | S or Down | Duck (also menu down) |
+| | Enter / Backspace / P / Esc | Select / back / pause / end |
+| | C | Calibrate again |
 
-Come back to center between moves: each turn or tilt is one move.
+Come back to center between moves: each turn or tilt is one move. A turn and a tilt can happen together.
+
+To skip calibrating (for example at a demo with the board mounted), paste the numbers the board
+prints after a calibration into `SAVED_CALIBRATION`, set `USE_SAVED_CALIBRATION` to 1, and untick
+**Calibrate On Connect** on WheelInput.
+
+## Module 1 buttons
+Put selector S10 on **Module 1** (J7/J8 caps on the Module 1 end). Turning and tilting still work on any module.
+
+| | | |
+| --- | --- | --- |
+| S1 Back | S2 Up / Jump | S3 Pause |
+| S4 Left | S5 Select | S6 Right |
+| S7 Calibrate again | S8 Down / Duck | S9 End |
+
+Each press prints `# button S5 -> SELECT` in the Serial Monitor. Change `BUTTON_ACTION` in
+`WheelController.ino` to swap them.
