@@ -248,6 +248,38 @@ public class RoadBuilder : MonoBehaviour
     private Color skyBaseTint = Color.white;
     private bool skyChecked;
 
+    void Awake()
+    {
+        // Start clean: with Enter Play Mode Options on, the scene is not reloaded,
+        // so private fields could keep values from before.
+        movers = null;
+        moverCount = 0;
+        sideItems = null;
+        patches = null;
+        patchRenderers = null;
+        streaks = null;
+        streakAmount = 0f;
+        streaksShown = true;
+        roadRoot = null;
+        theme = null;
+        builtLevel = -1;
+        madeMaterials.Clear();
+        atmosphereDirty = false;
+        captureNext = false;
+        firstAtmosphere = true;
+        blend = 1f;
+        skyTintFrom = skyTintNow = Color.white;
+        sunFrom = Quaternion.identity;
+        warmthFrom = tintFrom = saturationFrom = contrastFrom = 0f;
+        warmthNow = tintNow = saturationNow = contrastNow = 0f;
+        sunLight = null;
+        skyOriginal = null;
+        skyCopy = null;
+        skyTintName = null;
+        skyBaseTint = Color.white;
+        skyChecked = false;
+    }
+
     void OnEnable()  { GameManager.OnLevelChanged += Rebuild; }
     void OnDisable() { GameManager.OnLevelChanged -= Rebuild; }
 
@@ -794,14 +826,19 @@ public class RoadBuilder : MonoBehaviour
     int PickKind()
     {
         float total = 0f;
-        for (int k = 0; k < KindCount; k++) total += theme.weights[k];
-        float r = Random.Range(0f, total);
+        int last = Tree;                       // the last kind this level really uses
+        for (int k = 0; k < KindCount; k++)
+        {
+            total += theme.weights[k];
+            if (theme.weights[k] > 0f) last = k;
+        }
+        float r = Random.Range(0f, total);     // can be exactly 'total' (the float version includes the end)
         for (int k = 0; k < KindCount; k++)
         {
             if (r < theme.weights[k]) return k;
             r -= theme.weights[k];
         }
-        return Tree;
+        return last;                           // never a kind this level has no parts for
     }
 
     // Gives a roadside object a new random look and side position.

@@ -22,8 +22,8 @@ public class PlayerController : MonoBehaviour
 
     [Header("Lanes")]
     public float laneWidth = 2f;          // distance between lane centers
-    public float laneChangeSpeed = 12f;   // top sideways speed (units per second)
-    public float laneSmoothTime = 0.08f;  // smaller = snappier lane change
+    public float laneChangeSpeed = 12f;   // the original slide speed; the eased slide may go up to 2x this
+    public float laneSmoothTime = 0.1f;   // smaller = snappier. 0.1 leaves the old lane as fast as the original game (0.117 s)
 
     [Header("Jump")]
     public float jumpHeight = 1.6f;
@@ -61,7 +61,8 @@ public class PlayerController : MonoBehaviour
     private readonly Transform[] wheels = new Transform[4];
     private int wheelCount;
 
-    // shared materials, made once
+    // shared materials, made once (and destroyed in OnDestroy)
+    private readonly System.Collections.Generic.List<Material> madeMaterials = new System.Collections.Generic.List<Material>();
     private Shader litShader;
     private Material bodyMat, glassMat, darkMat, headMat, tailMat, stripeMat, chromeMat, plateMat;
     private static readonly Color tailColor = new Color(1f, 0.1f, 0.1f);
@@ -88,6 +89,16 @@ public class PlayerController : MonoBehaviour
 
     void Awake()
     {
+        // Start clean: with Enter Play Mode Options on, the scene is not reloaded,
+        // so private fields could keep values from before.
+        wheelCount = 0;
+        System.Array.Clear(wheels, 0, wheels.Length);
+        wheelAngle = 0f;
+        brakeShown = -1f;
+        litShader = null;
+        bodyMat = glassMat = darkMat = headMat = tailMat = stripeMat = chromeMat = plateMat = null;
+        madeMaterials.Clear();
+
         // OnTriggerEnter only fires if one of the two objects has a Rigidbody.
         // Kinematic = physics does not move it, our code does.
         Rigidbody body = GetComponent<Rigidbody>();
@@ -154,6 +165,7 @@ public class PlayerController : MonoBehaviour
         if (litShader == null) return null;
 
         Material m = new Material(litShader);
+        madeMaterials.Add(m);
         m.color = color;
         m.SetColor("_BaseColor", color);
         if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
@@ -300,6 +312,16 @@ public class PlayerController : MonoBehaviour
 
     // ---------------- game logic ----------------
 
+    // Materials made by code are not part of the scene, so remove them too.
+    void OnDestroy()
+    {
+        for (int i = 0; i < madeMaterials.Count; i++)
+        {
+            if (madeMaterials[i] != null) Destroy(madeMaterials[i]);
+        }
+        madeMaterials.Clear();
+    }
+
     void OnEnable()
     {
         WheelInput.OnCommand += HandleCommand;
@@ -399,7 +421,10 @@ public class PlayerController : MonoBehaviour
         // --- Lane: ease toward the center of the current lane ---
         float targetX = TargetX;
         float oldX = transform.position.x;
-        float x = Mathf.SmoothDamp(oldX, targetX, ref xVelocity, laneSmoothTime, laneChangeSpeed, dt);
+        // Eased slide. Its top speed is 2x laneChangeSpeed, so it never limits the
+        // ease: with laneSmoothTime 0.1 the hit box leaves the old lane after
+        // 0.117 s, the same as the original fixed-speed slide.
+        float x = Mathf.SmoothDamp(oldX, targetX, ref xVelocity, laneSmoothTime, laneChangeSpeed * 2f, dt);
 
         transform.localScale = new Vector3(1f, height, 1f);
         transform.position = new Vector3(x, height / 2f + jumpOffset, 0f);
@@ -474,6 +499,9 @@ public class PlayerController : MonoBehaviour
             {
                 GameManager.Instance.FlashScreen();
                 StartCrash();
+                // Crash feedback on the board: the red LED flashes (only for a real crash,
+                // not when the run is ended on purpose with END / BACK).
+                if (WheelInput.Instance != null) WheelInput.Instance.SendToWheel("x");
             }
         }
     }

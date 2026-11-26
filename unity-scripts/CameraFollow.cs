@@ -49,6 +49,14 @@ public class CameraFollow : MonoBehaviour
     private float sway;                      // 0..1: how much of the menu drift is used
     private float push;                      // 0..1: how far the crash push-in has gone
 
+    // Enter Play Mode Options are on in this project (no domain reload), so static
+    // fields keep their values from the last Play session. Clear them first.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics()
+    {
+        instance = null;
+    }
+
     // Call this from anywhere: CameraFollow.Shake(0.3f, 0.25f)
     public static void Shake(float amount, float duration)
     {
@@ -56,6 +64,17 @@ public class CameraFollow : MonoBehaviour
         instance.shakeAmount = amount;
         instance.shakeDuration = duration;
         instance.shakeTime = duration;
+    }
+
+    void Awake()
+    {
+        // Start clean (Enter Play Mode Options: fields can keep values from before).
+        camX = camUp = yaw = roll = 0f;
+        shakeTime = shakeDuration = shakeAmount = shakeClock = 0f;
+        snapNext = true;
+        cam = null;
+        baseFov = -1f;
+        sway = push = 0f;
     }
 
     void OnEnable()

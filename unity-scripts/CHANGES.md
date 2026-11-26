@@ -121,3 +121,81 @@ Same blocky, bright look, but smoother and more polished, with a new start menu.
 - **Performance:** City and USC buildings now use more boxes, and the shadow distance is longer. If the demo laptop drops frames, lower RenderSettingsSetup > Shadow Distance (for example to 60), or untick Speed Lines.
 - **Tuning:** if any effect feels too strong, adjust `speedFov`, `menuSway`, `crashPushIn` (CameraFollow), `menuScrollSpeed` (GameManager) or `crashBits` (PlayerController).
 - **Text:** the controls text in the menu and How to Play still lists the keyboard and wheel only. Update it if the new wheel buttons (WheelInput is being changed separately) need to be shown.
+
+## Calibration once + buttons + obstacle fix
+
+Gameplay is unchanged: patterns, weights, gaps, speeds, hit boxes, lane/jump/duck code and command names are the same. LEFT/RIGHT still work in the air and two moves in one frame still work. Every old Inspector field and public API is still there (WheelInput.calibrateKey is kept but hidden and unused). No new script files.
+
+### Upload the new sketch
+`WheelController.ino` changed (new `s` and `h` commands, S7 is now START, S1 hold-to-skip). Upload it before testing; the game still works with the old sketch, but then the board can calibrate twice at power-up.
+
+### 1. Calibration happens once per game launch (WheelInput.cs, GameManager.cs, WheelController.ino)
+- **Once:** each Play press in the Editor (or starting a build) calibrates the wheel once, the first time it connects. Going back to the menu, game over, restarting and changing level never calibrate. The C key and the S7 "CAL" button are gone (S7 is now START).
+- **Handshake (decided here):** the game opens the port and sends `h` (hello) right away. Any command stops a freshly powered board from calibrating by itself. A moment later (`calibrateDelay`, now 0.5 s) the game sends `c` once. The board answers `# ===== CALIBRATION START =====` and the steps. If no answer in `answerTimeout` (4 s) the game asks once more, then gives up (menu + keyboard; it tries again if the wheel reconnects).
+- **Board side:** with `USE_SAVED_CALIBRATION 0` the board no longer starts calibrating the moment the port opens. It loads SAVED_CALIBRATION (so it never runs with empty thresholds), waits for a command, and only starts by itself after `AUTO_CALIBRATE_DELAY_MS` (4 s) if nobody sent anything. So the Serial Monitor flow still works (it starts by itself, or type `c`). `USE_SAVED_CALIBRATION 1` is unchanged: saved values at power-up.
+- **Board already running from an earlier Play:** the game's `c` simply starts a new calibration. Board just powered up: the `h` stops its auto-start, then the `c` starts it once. Old sketch that auto-starts: the game sees CALIBRATION START before it sends `c` and does not send it.
+- **Wheel not plugged in:** no calibration screen, the menu and keyboard work. A background thread tries to open the port every `reconnectSeconds` (1.5 s, no frame hitches). When the wheel connects it is calibrated then (still once). During a run it waits for the menu or game over screen (it never pops up mid-run).
+- **Wheel unplugged and plugged back in the same launch:** the game sends back the same calibration (the `L,...` line it read earlier) instead of calibrating again.
+- **New calibration screen:** a row of 5 steps (Center, Left, Right, Up, Down) with check marks for captured poses and the current one in gold, "Step 2 of 5" and the instruction in big letters, a live status line ("Get ready...", "Move into position, then hold still", "The wheel is moving...", "Hold still... measuring" with a progress bar, "You moved. Hold still, it measures again."), a red box when a try fails ("That did not work: ... Starting again from step 1."), and at the end a "Calibrated!" card: "Turn about X° to change lanes, tilt up about Y° to jump, tilt down about Z° to duck" for 2.5 s (`summarySeconds`, any button closes it). The angles come from the trigger lines the board prints, and the reminder in GameManager updates from them.
+- **Skip:** Esc or Backspace during the calibration (the game sends `s`), or hold S1 on the board for about 0.8 s (a hold, so a finger brushing the touch panel while holding the board does not skip). The board stops, keeps its last good calibration (or SAVED_CALIBRATION if it has none since power-up) and prints `# ===== CALIBRATION SKIPPED ... =====`. The game shows a "Calibration skipped" card with the button layout, then the menu. The wheel still works with those values, and every Module 1 button works.
+- **Buttons after calibration:** the board sends button events whenever it is running (checked); while it calibrates they send nothing (except the S1 hold). The game does not get any commands while the calibration screen is up.
+- **Static reset:** WheelInput, GameManager, CameraFollow and RenderSettingsSetup clear their static fields and events in `[RuntimeInitializeOnLoadMethod(SubsystemRegistration)]`, because Enter Play Mode Options are on (no domain reload). A serial thread left from an earlier Play stops and frees the port.
+
+### 2. Obstacles not showing (ObstacleSpawner.cs, GameManager.cs)
+- The spawn logic itself is fine: a copy of it run outside Unity (sim/Sim.cs) shows the first obstacle 1.4 s after Play at z = 60, about one row every 1.4 s after that.
+- What changed: there is no pool any more. Every obstacle is made new when it spawns, right in its start spot (never at the origin), and destroyed once its back end is behind the camera, like the first version of the game that did show obstacles. Obstacles are never switched off and on again (`SetActive` is not used on them at all). It is only a few small objects per second. The "Obstacles" container is rebuilt if it is ever missing, and the spawner can not subscribe to the GameManager events twice.
+- Static events and `GameManager.Instance` are cleared at the start of every Play (see above), so a handler from an earlier Play session can never run.
+- More logging (with `logSpawns` on): "GameManager: run started. Level ..., difficulty ..., speed ..., gap ..., timeScale ..., listeners N" once per run; the first 5 rows as before; a warning if no row came after 6 s of playing (with speed, gap, timeScale); and a moment after the first row, where the first obstacle is, how many of its renderers are on and inside the main camera's view (`GeometryUtility.TestPlanesAABB`), whether its layer is in the camera's culling mask, and its shader.
+
+### 3. How to Play lists every control (GameManager.cs)
+- The page is wider than the menu and uses two columns on most windows: a 3 x 3 card grid for S1..S9 (S number, action, what it does in the menu and in the game), the after-crash / paused / calibrating button notes, the calibration note (once per launch, how to skip), the wheel moves with the current angles, the keyboard keys and the obstacles.
+- If it does not fit (small or tall windows), it scrolls: tilt up / down, W / S, arrows, or the mouse wheel. A gold scroll bar shows on the right and the footer shows how to scroll. Any other button or a turn goes back.
+- Menu footer: `Enter / S5 = pick`, `Esc / S1 = back`. Nothing mentions C or recalibrating any more.
+
+### What to test
+1. Upload the sketch. Press Play with the wheel plugged in: one calibration, the 5-step row fills with check marks, "Calibrated!" card, then the menu. Play, crash, restart, go to the menu, change the level: no calibration again.
+2. Stop and press Play again (board keeps running): exactly one calibration again. Unplug the board, plug it in, press Play: exactly one calibration (not two).
+3. During the calibration press Esc: "Calibration skipped", then the menu. Try again holding S1 on the board (selector on Module 1). Then every button S1..S9 does what How to Play says, in the menu and in a run.
+4. Start with the wheel unplugged: menu and keyboard work, no calibration screen. Plug it in while in the menu: one calibration. Plug it in during a run: nothing until the run ends.
+5. Fail a step on purpose (do not turn far enough): red "That did not work" box, starts again from step 1.
+6. Obstacles: start a run and read the Console. Expect "GameManager: run started ...", then "ObstacleSpawner: row 1 ... active obstacles 1 ..." about 1.4 s later, and "first obstacle at ... seen by a camera: YES". If it is inside the camera view but you still see nothing, try turning off the GPU Resident Drawer in the URP asset; if the layer is "NOT in the camera culling mask", fix the camera's Culling Mask. If no rows come, the warning line says why (speed, gap, timeScale).
+7. How to Play at a small window size (for example 800 x 600) and a tall narrow one: everything readable, scrolling works.
+8. Serial Monitor (game closed): power the board, open the monitor, the calibration starts by itself after about 4 s; `c`, `s`, `h`, `p` work.
+
+### Review fixes (after three code reviews)
+**WheelInput.cs**
+- A "CALIBRATION DONE" or "SKIPPED" left over from an older calibration (the board was finishing one when the game connected) no longer counts as this launch's calibration. Step lines only count while our calibration runs.
+- Skipping on the keyboard right after the game sent `c`: the board's late START and steps are ignored until its SKIPPED answer, so the card does not flash and the "done" event fires once.
+- If the wheel says nothing for 15 s during a calibration (stuck), the calibration is skipped and a notice says so.
+- Unplugging is detected even if the port only gives timeouts (checks the port in the timeout case).
+- Every runtime field is reset in Awake (angles, triggers, skip flags, thread, port). The thread is restarted only if it is not alive; `OnApplicationQuit` closes the port; `Application.runInBackground = true` (a built game keeps reading the wheel when it loses focus, so moves do not pile up).
+- Keypad Enter works like Enter. Internal tokens use ordinal string compares.
+- The skipped card only says "the wheel still works too" when the wheel was really answering.
+
+**GameManager.cs**
+- How to Play: tilt up / down scrolls only when the page does not fit; every other button (including PAUSE), or tilt when it fits, goes back, so the footer hints are true. Footer chip says "mouse wheel". Every sentence was checked against the code (menu turn text, Esc and Backspace also end a run, P also un-pauses, calibration "when it first connects").
+- Grid card titles are the board's own words (BACK, JUMP, PAUSE, LEFT, SELECT, RIGHT, START, DUCK, END) and are clipped to the card, so they fit on small windows. The page text is a little smaller (u/46), so more fits without scrolling.
+- Mouse hover works in a game (Unity sends no "mouse moved" event there; the position is compared at each repaint).
+- Skipped calibration: the step row no longer shows five check marks.
+- Less garbage in OnGUI: fixed strings for the step labels, numbers, dots and S1..S9 chips; the failure text is built once per reason; the How to Play page and the button grid are measured only when the width, font or text changes.
+- Every screen field is reset in Awake.
+
+**ObstacleSpawner.cs / Obstacle.cs**
+- No pooling and no `SetActive` on obstacles (see section 2). Materials and the container are destroyed in `OnDestroy`.
+- The camera check uses `GeometryUtility.TestPlanesAABB` with `Camera.main` (Renderer.isVisible also counts the Scene view).
+- Model (prefab) obstacles are now removed when their back end passes, like the boxes (prefab trains no longer vanish early). Box obstacles are removed exactly as before.
+
+**PlayerController.cs**
+- `wheelCount` (and the wheel list, materials and brake glow) is reset in Awake, so the wheels spin and no destroyed wheel is touched on a second Play.
+- Lane change feel restored: `laneSmoothTime` 0.1 (was 0.08) and the top speed 2 x `laneChangeSpeed`, so the hit box leaves the old lane after 0.117 s at 60 fps, the same as the original fixed-speed slide (it was 0.150 s). If your scene saved Lane Smooth Time as 0.08, set it to 0.1 in the Inspector.
+- On a crash (not when the run is ended on purpose), the game sends `x`, so the board's red LED flashes.
+- Code-made materials are destroyed in OnDestroy.
+
+**CameraFollow.cs, RenderSettingsSetup.cs, RoadBuilder.cs**
+- Every private runtime field is reset in Awake (the scene is not reloaded on Play).
+- RoadBuilder: picking a roadside kind can never return a kind the level has no parts for (the float random can hit the very end of the range, which could crash on City or USC).
+
+**WheelController.ino**
+- After each selector (A7) read, one A0 reading is thrown away and the 20 ms window starts again, so the S1 hold-to-skip count is not broken every half second.
+
+Not changed on purpose: restoring the URP asset in OnApplicationQuit (OnDestroy already runs when Play stops or the game quits), a maximum hold time for buttons (it would turn one long press into repeated presses).

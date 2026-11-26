@@ -12,9 +12,9 @@ EE 105 final project: demo board steering wheel controller for a Unity lane runn
    Nano 33 BLE Sense with an LSM9DS1 sensor (not the BMI270 library).
 2. Upload `WheelController.ino`, then close the Serial Monitor (Unity needs the port).
 3. In Unity, on the **WheelInput** object: tick **Use Serial** and set **Port Name** (ours is COM4).
-4. Press Play. The wheel calibrates **every time the game starts**, and the steps show on the
-   game screen. Hold each pose still until it says "captured". Press **C** (or **S7** on the board)
-   to calibrate again any time.
+4. Press Play. The wheel calibrates **once, when the game starts** (the steps show on the game
+   screen; hold each pose still until it says "captured"). To skip it and play with the buttons,
+   press Esc/Backspace or hold **S1** for about a second.
 5. The menu opens when calibration is done. The game's reminder angles update from the calibration.
 
 | Wheel | Keyboard | In the game |
@@ -23,7 +23,6 @@ EE 105 final project: demo board steering wheel controller for a Unity lane runn
 | Tilt top away | W or Up | Jump (also menu up) |
 | Tilt top toward you | S or Down | Duck (also menu down) |
 | | Enter / Backspace / P / Esc | Select / back / pause / end |
-| | C | Calibrate again |
 
 Come back to center between moves: each turn or tilt is one move. A turn and a tilt can happen together.
 
@@ -38,7 +37,7 @@ Put selector S10 on **Module 1** (J7/J8 caps on the Module 1 end). Turning and t
 | --- | --- | --- |
 | S1 Back | S2 Up / Jump | S3 Pause |
 | S4 Left | S5 Select | S6 Right |
-| S7 Calibrate again | S8 Down / Duck | S9 End |
+| S7 Start | S8 Down / Duck | S9 End |
 
 Each press prints `# button S5 -> SELECT` in the Serial Monitor. Change `BUTTON_ACTION` in
 `WheelController.ino` to swap them.

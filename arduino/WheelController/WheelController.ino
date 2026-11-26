@@ -13,10 +13,25 @@
 
   Serial commands you can type (Serial Monitor, line ending = "Newline"):
       c        start the guided calibration
+      s        skip the calibration: keep the last good calibration (or the
+               SAVED_CALIBRATION below if there is none yet) and run
+      h        hello: the board answers "# Wheel controller ready. Mode: ..."
       d        turn debug angle printing on / off (for the Serial Plotter)
       p        print the current calibration values again
       L,....   load calibration values (paste the "L," line printed earlier)
       x        crash feedback: flash the red LED (the game sends this)
+
+  HOW THE GAME AND THE BOARD AGREE ON CALIBRATION (the "handshake")
+    1. The game opens the port and sends "h" right away. Any command
+       stops the board from starting a calibration by itself.
+    2. The game sends "c" once per game launch. The board calibrates and
+       prints the steps ("# Step 1 of 5: ...") that the game shows.
+    3. To skip, the game sends "s" (or you hold S1 on the board for about
+       a second while it calibrates). The board prints "# ===== CALIBRATION SKIPPED ... ====="
+       and runs with the last good (or saved) calibration.
+    4. If nobody sends anything within AUTO_CALIBRATE_DELAY_MS after the
+       port opens (for example the Serial Monitor), the board starts the
+       calibration by itself, like before. Typing c always works too.
 
   NO HARD-CODED AXES
     The sketch does not assume which board axis points where. During
@@ -33,7 +48,14 @@
 // ---- Feature switches (1 = on, 0 = off) ----
 #define USE_TILT_FOR_JUMP_DUCK 1   // 0 = tilt is ignored (buttons do JUMP/DUCK)
 #define USE_USB_KEYBOARD       0   // 1 = also press A/D/W/S as a USB keyboard
-#define USE_SAVED_CALIBRATION  0   // 0 = calibrate every time (the game shows the steps); 1 = use SAVED_CALIBRATION below
+// USE_SAVED_CALIBRATION:
+//   0 = calibrate after every power-up. The board waits for the port to open,
+//       then waits for a command: the game sends "c" (calibrate) or "s" (skip).
+//       If no command comes within AUTO_CALIBRATE_DELAY_MS (Serial Monitor),
+//       the calibration starts by itself. Until then SAVED_CALIBRATION is used.
+//   1 = do not calibrate at power-up; use SAVED_CALIBRATION below right away.
+//       (Typing c, or the game sending c, still calibrates.)
+#define USE_SAVED_CALIBRATION  0
 #define DEBUG_ON_AT_BOOT       0   // 1 = start with debug angle printing on
 
 const unsigned long SERIAL_BAUD = 115200;
@@ -73,6 +95,14 @@ const float CAL_STILL_GYRO_DPS       = 25.0f;  // "still" = slower than this
 const float CAL_STILL_ACCEL_G        = 0.2f;   // "still" = within this of 1 g
 const float CAL_MIN_POSE_CHANGE_DEG  = 12.0f;  // new pose must differ this much
 const float CAL_MIN_RANGE_DEG        = 10.0f;  // each pose must be this far from neutral
+// With USE_SAVED_CALIBRATION 0: start calibrating by itself this long after
+// the port opens, unless a command came first (the game always sends one).
+const unsigned long AUTO_CALIBRATE_DELAY_MS = 4000;
+// The Module 1 button that skips the calibration while it is running. It must
+// be HELD for CAL_SKIP_HOLD_WINDOWS x 20 ms, so a finger that brushes the touch
+// panel while you hold the board like a wheel does not skip by accident.
+const int CAL_SKIP_BUTTON = 1;                 // S1 (BACK)
+const int CAL_SKIP_HOLD_WINDOWS = 40;          // 40 x 20 ms = 0.8 s
 
 // ---- Debug printing ----
 const unsigned long DEBUG_PRINT_MS = 20;       // 20 ms = 50 lines per second
@@ -165,6 +195,13 @@ Mode mode = MODE_RUNNING;
 bool debugOn = (DEBUG_ON_AT_BOOT == 1);
 
 Calibration cal = SAVED_CALIBRATION;
+// The last calibration that finished well (or was loaded). A failed try
+// changes 'cal' on the way, so skipping goes back to this copy.
+Calibration lastGoodCal = SAVED_CALIBRATION;
+bool haveGoodCal = false;              // true after a calibration finished or was loaded
+// Start calibrating by itself after AUTO_CALIBRATE_DELAY_MS (see setup()).
+bool autoCalibratePending = false;
+unsigned long autoCalibrateFromMs = 0;
 Vec3 axisSide = { 1.0f, 0.0f, 0.0f };  // third wheel axis, made from the other two
 float tiltDirection = 1.0f;            // +1 or -1 so that "tilt up" is positive
 
@@ -435,6 +472,7 @@ void beginPose() {
 }
 
 void startCalibration() {
+  autoCalibratePending = false;          // it is starting now
   Serial.println("# ===== CALIBRATION START =====");
   Serial.println("# Keep each pose still until you see 'captured'.");
   mode = MODE_CALIBRATING;
@@ -455,6 +493,24 @@ void calibrationFailed(const char *reason) {
   Serial.println(reason);
   Serial.println("# Starting again.");
   startCalibration();
+}
+
+// Stop calibrating (or skip it before it starts) and run with the last good
+// calibration. If there is none since power-up, use SAVED_CALIBRATION.
+// Called by the 's' command and by holding the S1 button during a calibration.
+// The game reads the "CALIBRATION SKIPPED" line as "calibration finished".
+void skipCalibration() {
+  autoCalibratePending = false;
+  bool hadGood = haveGoodCal;
+  cal = hadGood ? lastGoodCal : SAVED_CALIBRATION;
+  applyCalibration();
+  mode = MODE_RUNNING;
+  printCalibration();                    // the game reads the trigger angles from this
+  if (hadGood) {
+    Serial.println("# ===== CALIBRATION SKIPPED. Using the last calibration. Running. =====");
+  } else {
+    Serial.println("# ===== CALIBRATION SKIPPED. Using SAVED_CALIBRATION. Running. =====");
+  }
 }
 
 // Decide if the gyro counts in the same direction as the accel angle.
@@ -534,6 +590,8 @@ void finishCalibration() {
   cal.tiltGyroSign = chooseGyroSign(tiltTravel, cal.tiltDownDeg - cal.tiltUpDeg, "tilt");
 
   applyCalibration();
+  lastGoodCal = cal;                     // keep a copy (skipping later goes back to it)
+  haveGoodCal = true;
   printCalibration();
   Serial.println("# ===== CALIBRATION DONE. Running. =====");
   mode = MODE_RUNNING;
@@ -781,16 +839,19 @@ void detectEvents() {
 //  Default layout (if the panel is numbered left to right, top to bottom):
 //      S1 BACK     S2 UP/JUMP    S3 PAUSE
 //      S4 LEFT     S5 SELECT     S6 RIGHT
-//      S7 CAL      S8 DOWN/DUCK  S9 END
+//      S7 START    S8 DOWN/DUCK  S9 END
 //  JUMP/DUCK move up/down in the game menu and jump/duck while playing.
-//  CAL is handled here on the board: it starts a new calibration.
+//  START picks in the menu (like Enter) and starts a new run after a crash.
+//  While the board is calibrating, the buttons send nothing. Holding S1
+//  (CAL_SKIP_BUTTON) for about a second skips the calibration (skipCalibration()).
+//  The game calibrates once when it starts, so there is no "calibrate" button.
 // =====================================================================
 #define USE_BUTTONS 1
 
 const char *BUTTON_ACTION[9] = {
   "BACK",  "JUMP",  "PAUSE",     // S1 S2 S3
   "LEFT",  "SELECT", "RIGHT",    // S4 S5 S6
-  "CAL",   "DUCK",  "END"        // S7 S8 S9
+  "START", "DUCK",  "END"        // S7 S8 S9
 };
 
 // Node voltages as 10-bit codes, sorted low to high (from ee105_board.ino).
@@ -829,6 +890,12 @@ void checkSelector() {
   lastSelectorCheckMs = now;
   float volts = analogRead(SELECTOR_PIN) * (3.3f / 1023.0f);
   bool onModule1 = volts > SELECTOR_MODULE1_MIN_V && volts < SELECTOR_MODULE1_MAX_V;
+  // Reading another pin can leave the next A0 reading a little off, which would
+  // spoil this 20 ms window (and restart the S1 hold-to-skip count). So read A0
+  // once and throw it away, and start a fresh window. A dropped window does not
+  // count as "pressed" or "released".
+  analogRead(BUTTON_PIN);
+  windowCount = 0;
   if (onModule1 != selectorOnModule1) {
     selectorOnModule1 = onModule1;
     Serial.println(onModule1 ? "# buttons on (selector on Module 1)" : "# buttons off (selector not on Module 1)");
@@ -850,18 +917,32 @@ void finishWindow() {
   if (heldButton != 0 && candidateButton == 0 && candidateWindows >= WINDOWS_TO_RELEASE) {
     heldButton = 0;
   }
+  // Calibrating, and the skip button has been held long enough: skip (once per hold).
+  if (mode == MODE_CALIBRATING && heldButton == CAL_SKIP_BUTTON &&
+      candidateButton == CAL_SKIP_BUTTON && candidateWindows == CAL_SKIP_HOLD_WINDOWS) {
+    Serial.println("# button S1 held -> skip calibration");
+    skipCalibration();                       // the button stays "held", so no BACK is sent after
+    return;
+  }
   // Pressed: the same button for a few windows, and nothing held right now.
   if (heldButton == 0 && candidateButton != 0 && candidateWindows >= WINDOWS_TO_PRESS) {
     heldButton = candidateButton;
     const char *action = BUTTON_ACTION[heldButton - 1];
     Serial.print("# button S");
     Serial.print(heldButton);
+    if (mode == MODE_CALIBRATING) {
+      // While calibrating the buttons send nothing. Holding S1 skips (see above).
+      if (heldButton == CAL_SKIP_BUTTON) {
+        Serial.println(" (keep holding to skip the calibration)");
+      } else {
+        Serial.println(" (ignored while calibrating)");
+      }
+      return;
+    }
     Serial.print(" -> ");
     Serial.println(action);
-    if (strcmp(action, "CAL") == 0) {
-      startCalibration();                      // calibrate again (works any time)
-    } else if (mode == MODE_RUNNING && action[0] != 0) {
-      sendEvent(action, 0);
+    if (action[0] != 0) {
+      sendEvent(action, 0);                    // MODE_RUNNING here
     }
   }
 }
@@ -969,9 +1050,17 @@ void loadCalibrationLine(char *line) {
   }
   calibrationFromArray(values);
   applyCalibration();
+  lastGoodCal = cal;
+  haveGoodCal = true;
   mode = MODE_RUNNING;
   Serial.println("# Calibration loaded.");
   printCalibration();
+}
+
+// Answer to 'h' (the game says hello when it opens the port).
+void printHello() {
+  Serial.print("# Wheel controller ready. Mode: ");
+  Serial.println(mode == MODE_CALIBRATING ? "calibrating" : "running");
 }
 
 void handleCommandLine(char *line) {
@@ -980,8 +1069,19 @@ void handleCommandLine(char *line) {
     line++;
   }
   char command = line[0];
+  if (command == 0) {
+    return;
+  }
+  // Someone is talking to the board (the game or a person), so do not
+  // start a calibration by itself. 'c' below still starts one.
+  autoCalibratePending = false;
+
   if (command == 'c' || command == 'C') {
     startCalibration();
+  } else if (command == 's' || command == 'S') {
+    skipCalibration();
+  } else if (command == 'h' || command == 'H') {
+    printHello();
   } else if (command == 'd' || command == 'D') {
     debugOn = !debugOn;
     Serial.println(debugOn ? "# Debug ON" : "# Debug OFF");
@@ -1067,17 +1167,25 @@ void setup() {
       delay(1000);
     }
   }
-  Serial.println("# Wheel controller ready. Commands: c = calibrate, d = debug, p = print, x = crash test");
+  Serial.println("# Wheel controller ready. Commands: c = calibrate, s = skip, d = debug, p = print, x = crash test");
 
   lastSampleMicros = micros();
 
-#if USE_SAVED_CALIBRATION
+  // Always start with the saved values, so the wheel and the buttons work
+  // right away (and never with empty thresholds).
   cal = SAVED_CALIBRATION;
   applyCalibration();
   mode = MODE_RUNNING;
+#if USE_SAVED_CALIBRATION
+  lastGoodCal = cal;
+  haveGoodCal = true;
   Serial.println("# Using SAVED_CALIBRATION.");
 #else
-  startCalibration();
+  // Do not calibrate yet: the game sends "c" (or "s") as soon as it opens the
+  // port. If nobody sends anything (Serial Monitor), start by itself soon.
+  autoCalibratePending = true;
+  autoCalibrateFromMs = millis();
+  Serial.println("# Waiting for c (calibrate) or s (skip). Calibration starts by itself in a few seconds.");
 #endif
 }
 
@@ -1085,6 +1193,11 @@ void loop() {
   handleSerialInput();
   readButtons();
   updateCrashFeedback();
+
+  // USE_SAVED_CALIBRATION 0 and nobody sent a command yet: calibrate now.
+  if (autoCalibratePending && millis() - autoCalibrateFromMs >= AUTO_CALIBRATE_DELAY_MS) {
+    startCalibration();                 // also clears autoCalibratePending
+  }
 
   Vec3 accel;
   Vec3 gyro;

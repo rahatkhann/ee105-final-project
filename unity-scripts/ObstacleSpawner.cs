@@ -6,7 +6,11 @@
 //
 // Each kind has a list of prefabs. Drag models into the lists to use them.
 // If a list is empty, a simple blocky obstacle is built for that kind.
-// Those box obstacles are reused from a pool, so nothing is created while playing.
+// Every obstacle is made new when it spawns (already in its place) and is
+// destroyed once it is behind the camera, like the very first version of the
+// game. There is no pool any more: obstacles are never switched off and on
+// again, which is the simplest and safest way for Unity to draw them. It is
+// only a few small objects per second, so this costs almost nothing.
 // The box obstacles also get small glowing lamps (blinking amber warning lamps,
 // red tail lamps on the walls). The lamps are only for looks: the hit boxes are
 // exactly the same as before.
@@ -14,7 +18,6 @@
 // Prefab tips: the model's pivot should be at road level (its bottom),
 // and it should be about 1.6 wide so it fills one lane.
 
-using System.Collections.Generic;
 using UnityEngine;
 
 public class ObstacleSpawner : MonoBehaviour
@@ -34,10 +37,6 @@ public class ObstacleSpawner : MonoBehaviour
     private float distanceSinceSpawn = 0f;
     private Transform container;          // all obstacles are kept under this object
 
-    // Hidden box obstacles waiting to be reused, one stack per kind (0 low, 1 high, 2 wall).
-    private Stack<Obstacle>[] pools;
-    private const int PrewarmPerKind = 6;
-
     // Shared materials for the box obstacles.
     private Material yellowMat, cyanMat, redMat, darkMat, whiteMat, greyMat;
     private Material lampMat, tailLampMat;           // glowing lamps (lampMat blinks)
@@ -46,20 +45,40 @@ public class ObstacleSpawner : MonoBehaviour
 
     void Awake()
     {
-        container = new GameObject("Obstacles").transform;
         BuildMaterials();
+        container = null;     // a fresh container every Play (never one from before)
+        MakeContainer();
+    }
 
-        pools = new Stack<Obstacle>[3];
-        for (int k = 0; k < 3; k++)
-        {
-            pools[k] = new Stack<Obstacle>();
-            for (int i = 0; i < PrewarmPerKind; i++)
-            {
-                Obstacle o = BuildBoxObstacle(k);
-                o.inPool = true;
-                pools[k].Push(o);
-            }
-        }
+    // A new, empty "Obstacles" object. Done in Awake, and again if the container
+    // ever goes missing. Every counter starts from zero here too, because with
+    // Enter Play Mode Options on, fields can keep values from before.
+    void MakeContainer()
+    {
+        if (container != null) Destroy(container.gameObject);
+        container = new GameObject("Obstacles").transform;
+        distanceSinceSpawn = 0f;
+        rowsSpawned = 0;
+        ResetRunChecks();
+    }
+
+    void EnsureContainer()
+    {
+        if (container == null) MakeContainer();
+    }
+
+    // Remove what this script made (materials are not part of the scene, so they would pile up).
+    void OnDestroy()
+    {
+        if (container != null) Destroy(container.gameObject);
+        DestroyMaterial(yellowMat); DestroyMaterial(cyanMat); DestroyMaterial(redMat);
+        DestroyMaterial(darkMat); DestroyMaterial(whiteMat); DestroyMaterial(greyMat);
+        DestroyMaterial(lampMat); DestroyMaterial(tailLampMat);
+    }
+
+    static void DestroyMaterial(Material m)
+    {
+        if (m != null) Destroy(m);
     }
 
     void BuildMaterials()
@@ -104,6 +123,9 @@ public class ObstacleSpawner : MonoBehaviour
 
     void OnEnable()
     {
+        EnsureContainer();
+        GameManager.OnGameStarted -= ClearObstacles;    // never twice
+        GameManager.OnMenuOpened -= ClearObstacles;
         GameManager.OnGameStarted += ClearObstacles;
         GameManager.OnMenuOpened += ClearObstacles;     // the road behind the menu stays empty
     }
@@ -116,23 +138,20 @@ public class ObstacleSpawner : MonoBehaviour
 
     void ClearObstacles()
     {
+        EnsureContainer();
         // Every obstacle is a child of the container, so this removes them all.
-        // Count backwards because models are destroyed while we loop.
+        // Destroy waits until the end of the frame, but always happens before
+        // the frame is drawn and before the next physics step.
         for (int i = container.childCount - 1; i >= 0; i--)
         {
             GameObject child = container.GetChild(i).gameObject;
             Obstacle o = child.GetComponent<Obstacle>();
-            if (o != null && o.owner != null)
-            {
-                Release(o);               // box: hide it and keep it for later
-            }
-            else
-            {
-                child.SetActive(false);   // model: gone right now, destroyed at end of frame
-                Destroy(child);
-            }
+            if (o != null) Release(o);
+            else Destroy(child);
         }
         distanceSinceSpawn = 0f;
+        rowsSpawned = 0;
+        ResetRunChecks();
     }
 
     void Update()
@@ -145,17 +164,22 @@ public class ObstacleSpawner : MonoBehaviour
             lampMat.SetColor("_EmissionColor", lampColor * (0.3f + 2.2f * on * on));
         }
 
-        if (GameManager.Instance == null || !GameManager.Instance.IsPlaying) return;
+        GameManager gm = GameManager.Instance;
+        if (gm == null || !gm.IsPlaying) return;
+        EnsureContainer();
 
         // Spawn by distance, not by time, so the gaps stay fair as speed goes up.
         // After a long train, distanceSinceSpawn starts below 0 so the next row waits for its end.
-        distanceSinceSpawn += GameManager.Instance.CurrentSpeed * Time.deltaTime;
-        float gap = gapDistance * GameManager.Instance.GapMultiplier;
+        distanceSinceSpawn += gm.CurrentSpeed * Time.deltaTime;
+        float gap = gapDistance * gm.GapMultiplier;
         if (distanceSinceSpawn >= gap)
         {
             distanceSinceSpawn = 0f;
             SpawnRow();
+            rowsSpawned++;
+            if (logSpawns && rowsSpawned <= 5) LogSpawn();
         }
+        if (logSpawns) RunChecks(gm, gap);
     }
 
     // ---------------- patterns (Subway Surfers style) ----------------
@@ -176,6 +200,96 @@ public class ObstacleSpawner : MonoBehaviour
         new[] { 30, 25, 10, 10, 15, 10,  0 },    // Normal
         new[] { 10, 18, 12, 12, 14, 17, 17 },    // Hard
     };
+
+    [Header("Debug")]
+    public bool logSpawns = true;          // prints the first few rows in the Console (to check obstacles appear)
+    private int rowsSpawned = 0;
+
+    void LogSpawn()
+    {
+        int active = 0;
+        string where = "";
+        for (int i = 0; i < container.childCount; i++)
+        {
+            Transform c = container.GetChild(i);
+            if (!c.gameObject.activeInHierarchy || IsRemoved(c)) continue;
+            active++;
+            if (active <= 3) where += " (" + c.position.x.ToString("0.0") + ", " + c.position.y.ToString("0.0") + ", " + c.position.z.ToString("0.0") + " scale " + c.localScale.x.ToString("0.00") + ")";
+        }
+        Debug.Log("ObstacleSpawner: row " + rowsSpawned + ", speed " + GameManager.Instance.CurrentSpeed.ToString("0.0") +
+                  ", active obstacles " + active + ":" + where);
+    }
+
+    // Two more checks per run (only with logSpawns on), so one test run in the
+    // Editor shows where the obstacles went:
+    //   - no row at all after 6 seconds of playing: print the numbers that decide spawning;
+    //   - a moment after the first row: is the first obstacle inside the main
+    //     camera's view, on a layer the camera draws, with renderers switched on?
+    private float playingTime;
+    private bool warnedNoRows, checkedVisible;
+
+    void ResetRunChecks()
+    {
+        playingTime = 0f;
+        warnedNoRows = false;
+        checkedVisible = false;
+    }
+
+    void RunChecks(GameManager gm, float gap)
+    {
+        playingTime += Time.deltaTime;
+        if (!warnedNoRows && rowsSpawned == 0 && playingTime > 6f)
+        {
+            warnedNoRows = true;
+            Debug.LogWarning("ObstacleSpawner: no obstacles after " + playingTime.ToString("0.0") + " s of playing. speed " + gm.CurrentSpeed +
+                             ", gap " + gap + ", distance so far " + distanceSinceSpawn + ", timeScale " + Time.timeScale +
+                             ", deltaTime " + Time.deltaTime + ", enabled " + enabled);
+        }
+        if (!checkedVisible && rowsSpawned > 0 && playingTime > 1.5f + gap / Mathf.Max(0.1f, gm.CurrentSpeed))
+        {
+            checkedVisible = true;
+            LogFirstObstacleView();
+        }
+    }
+
+    void LogFirstObstacleView()
+    {
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            Debug.LogWarning("ObstacleSpawner: no camera tagged MainCamera, so nothing can be checked.");
+            return;
+        }
+        Plane[] planes = GeometryUtility.CalculateFrustumPlanes(cam);
+        for (int i = 0; i < container.childCount; i++)
+        {
+            Transform c = container.GetChild(i);
+            if (!c.gameObject.activeInHierarchy || IsRemoved(c)) continue;
+            Renderer[] renderers = c.GetComponentsInChildren<Renderer>();
+            int inView = 0, on = 0;
+            foreach (Renderer r in renderers)
+            {
+                if (r.enabled) on++;
+                if (GeometryUtility.TestPlanesAABB(planes, r.bounds)) inView++;
+            }
+            bool layerDrawn = (cam.cullingMask & (1 << c.gameObject.layer)) != 0;
+            string shaderName = (renderers.Length > 0 && renderers[0].sharedMaterial != null && renderers[0].sharedMaterial.shader != null)
+                ? renderers[0].sharedMaterial.shader.name : "none";
+            Debug.Log("ObstacleSpawner: first obstacle at z " + c.position.z.ToString("0.0") + " (x " + c.position.x.ToString("0.0") +
+                      "), scale " + c.localScale.x.ToString("0.00") + ", " + renderers.Length + " renderers (" + on + " on, " + inView +
+                      " inside the main camera view), layer " + c.gameObject.layer + (layerDrawn ? " (drawn)" : " (NOT in the camera culling mask)") +
+                      ", shader " + shaderName + ". If it is inside the view but you do not see it, try turning off the GPU Resident Drawer in the URP asset.");
+            return;
+        }
+        Debug.LogWarning("ObstacleSpawner: rows were spawned, but no obstacle is left to check.");
+    }
+
+    // True for an obstacle that was already removed (it is destroyed at the end of this frame).
+    static bool IsRemoved(Transform t)
+    {
+        Obstacle o = t.GetComponent<Obstacle>();
+        return o != null && o.inPool;
+    }
 
     [Header("Patterns")]
     public float trainLengthMin = 6f;     // long red walls (world units)
@@ -262,43 +376,38 @@ public class ObstacleSpawner : MonoBehaviour
 
         if (prefabs != null && prefabs.Length > 0)
         {
-            GameObject model = Instantiate(prefabs[Random.Range(0, prefabs.Length)], container);
+            GameObject model = Instantiate(prefabs[Random.Range(0, prefabs.Length)], position,
+                                           Quaternion.Euler(0f, prefabYRotation, 0f), container);
             model.name = "Obstacle";
-            model.transform.position = position;
-            model.transform.rotation = Quaternion.Euler(0f, prefabYRotation, 0f);
             Vector3 s = model.transform.localScale;
             model.transform.localScale = new Vector3(s.x * widthScale, s.y, s.z * lengthScale);
             MakeHittable(model);
             Obstacle o = model.AddComponent<Obstacle>();
-            o.Begin(null, kind, model.transform.localScale);         // null owner = destroy when done
+            o.Begin(null, kind, model.transform.localScale, lengthScale * 0.5f);   // null owner = it destroys itself when done
         }
         else
         {
-            Obstacle o;
-            if (pools[kind].Count > 0) o = pools[kind].Pop();
-            else o = BuildBoxObstacle(kind);                // pool was empty, make one more
-
-            o.inPool = false;
-            o.transform.position = position;
-            o.gameObject.SetActive(true);
-            o.Begin(this, kind, scale);
+            // A new box obstacle, made right where it starts (never at the origin,
+            // never switched off). Destroyed again by Release() behind the camera.
+            Obstacle o = BuildBoxObstacle(kind, position);
+            o.Begin(this, kind, scale, lengthScale * 0.5f);
         }
     }
 
     // Called by Obstacle when it passes the camera, and when a new run starts.
+    // (It used to put box obstacles back in a pool; now it removes them.)
     public void Release(Obstacle o)
     {
-        if (o.inPool) return;
-        o.inPool = true;
-        o.gameObject.SetActive(false);
-        pools[o.kind].Push(o);
+        if (o == null || o.inPool) return;
+        o.inPool = true;              // "already removed", so it is not removed or counted twice
+        Destroy(o.gameObject);        // gone at the end of this frame, before it is drawn again
     }
 
     // Builds one box obstacle. The root holds the trigger collider (same size and
     // place as the old plain box, so the difficulty is the same). The extra pieces
     // are only for looks and have no collider. The root pivot is at road level.
     // Sizes are picked for a player that is 1 tall (0.5 when ducking).
-    Obstacle BuildBoxObstacle(int kind)
+    Obstacle BuildBoxObstacle(int kind, Vector3 position)
     {
         Vector3 size;
         float centerY;
@@ -307,7 +416,8 @@ public class ObstacleSpawner : MonoBehaviour
         else                { size = new Vector3(1.6f, 2.5f, 1f); centerY = 1.25f; }   // wall
 
         GameObject root = new GameObject("Obstacle");
-        root.transform.SetParent(container);
+        root.transform.SetParent(container, false);
+        root.transform.position = position;             // in its place before anything else is added
         BoxCollider box = root.AddComponent<BoxCollider>();
         box.center = new Vector3(0f, centerY, 0f);
         box.size = size;
@@ -351,7 +461,7 @@ public class ObstacleSpawner : MonoBehaviour
             AddPiece(t, "TailLamp", new Vector3(0.55f, 0.55f, -0.505f), new Vector3(0.32f, 0.18f, 0.01f), tailLampMat, Color.red);
         }
 
-        root.SetActive(false);
+        // It stays switched on the whole time (it is never switched off and on again).
         return o;
     }
 

@@ -4,13 +4,19 @@
 // menu, the score panel and the messages. No Canvas setup needed.
 //
 // MENU CONTROLS (wheel / keyboard / Module 1 buttons):
-//   tilt up   (JUMP, W, Up arrow,   UP button)    = move up
-//   tilt down (DUCK, S, Down arrow, DOWN button)  = move down
-//   turn left / right (A / D, arrows)             = change a value (Difficulty, Settings)
-//   turn right on Play / Settings / How to Play   = open it (so the wheel alone can pick)
-//   turn left on a sub page                       = back
-//   Enter (START) or SELECT button                = pick
-//   Backspace or Esc (END) or BACK button         = back
+//   tilt up   (JUMP, W, Up arrow,   S2)          = move up
+//   tilt down (DUCK, S, Down arrow, S8)          = move down
+//   turn left / right (A / D, arrows, S4 / S6)   = change a value (Level, Difficulty, a Settings switch)
+//   turn right on Play / Settings / How to Play  = open it (so the wheel alone can pick)
+//   turn on the "Back" row of Settings           = back
+//   Enter, S5 (SELECT) or S7 (START)             = pick
+//   Esc, Backspace, S1 (BACK) or S9 (END)        = back (on Settings and How to Play)
+//   How to Play page: tilt up / down scrolls when the page does not fit;
+//                     any other button or a turn goes back
+//
+// WHEEL CALIBRATION: WheelInput calibrates the wheel once per game launch.
+// This script draws the steps (DrawCalibration) and blocks the menu while
+// they are on screen. Esc / Backspace, or holding S1 on the board, skips it.
 //
 // HOW IT IS DRAWN: everything uses OnGUI. Panels get rounded corners from a
 // tiny texture made by code. Every fade and slide is eased in Update with
@@ -142,12 +148,40 @@ public class GameManager : MonoBehaviour
     private bool effectsOn = true;
 
     // Footer: the keys as little chips, each with what it does.
-    static readonly string[] footerKeys = { "Tilt up / down", "Turn", "Enter", "Esc" };
+    static readonly string[] footerKeys = { "Tilt up / down", "Turn", "Enter / S5", "Esc / S1" };
     static readonly string[] footerActions = { "move", "change / pick", "pick", "back" };
     static readonly string[] howToKeys = { "Any button or turn" };
     static readonly string[] howToActions = { "go back" };
-    const string ControlsText = "Tilt up / down = move     Turn = change / pick     Enter = pick     Esc = back";
+    static readonly string[] howToScrollKeys = { "Tilt / W S / mouse wheel", "Any other button or turn" };
+    static readonly string[] howToScrollActions = { "scroll", "go back" };
+    const string ControlsText = "Tilt up / down = move     Turn = change / pick     Enter or S5 = pick     Esc or S1 = back";
     const string HowToControlsText = "Any button or turn to go back";
+    const string HowToScrollText = "Tilt up / down (W / S, mouse wheel) = scroll     Any other button or turn = back";
+
+    // How to Play: the 9 Module 1 buttons (S1..S9, left to right, top to bottom).
+    static readonly string[] buttonNames = { "BACK", "JUMP", "PAUSE", "LEFT", "SELECT", "RIGHT", "START", "DUCK", "END" };   // same words as the board sends
+    static readonly string[] buttonChips = { "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9" };
+    static readonly string[] stepNumbers = { "1", "2", "3", "4", "5" };
+    static readonly string[] stepLabels = { "", "Step 1 of 5", "Step 2 of 5", "Step 3 of 5", "Step 4 of 5", "Step 5 of 5" };
+    static readonly string[] waitingDots = { "Waiting for the wheel to answer.", "Waiting for the wheel to answer..", "Waiting for the wheel to answer..." };
+    static readonly string[] noAnswerDots = { "Is WheelController.ino uploaded to the board?", "Is WheelController.ino uploaded to the board? .", "Is WheelController.ino uploaded to the board? .." };
+    static readonly string[] buttonMenu = { "back", "move up", "-", "change", "pick", "change / open", "pick", "move down", "back" };
+    static readonly string[] buttonGame = { "end the run", "jump", "pause / go on", "lane left", "go on / play again", "lane right", "go on / play again", "duck", "end the run" };
+    private float howToScroll, howToScrollTarget;   // pixels scrolled on the How to Play page
+    private float howToMaxScroll;                    // 0 = the page fits, no scrolling
+    private float howToScrollStep = 60f;
+    // How to Play is measured only when something changes (OnGUI runs several times a frame).
+    private int howToTextVersion;                    // goes up when the How to Play text is rebuilt
+    private float measureW0 = -1f, measureH0, measureW1 = -1f, measureH1;
+    private bool measureTwo0, measureTwo1;
+    private int measureFont0, measureFont1, measureVer0 = -1, measureVer1 = -1;
+    private float gridTextW = -1f, gridLinesH;
+    private int gridFont = -1;
+    // Mouse hover (Unity sends no "mouse moved" event to a game, so we compare positions).
+    private Vector2 lastMouse;
+    private bool mouseSeen;
+    private string failReasonShown, failText = "";   // the failure message, rebuilt only when the reason changes
+    private GUIStyle howToStyle;                     // text on the How to Play page (a little smaller, so more fits)
 
     private float bestScore = 0f;
     private float runStartTime = -100f;
@@ -188,15 +222,63 @@ public class GameManager : MonoBehaviour
     // Text that only changes when a setting changes. Joining strings makes
     // garbage, so these are built again only when needed (see RefreshText).
     private string bestLine = "", bestNumberText = "0", levelInfoLine = "", difficultyInfoLine = "";
-    private string reminderText = "", howToText = "", finalScoreText = "0", bestAfterText = "";
+    private string reminderText = "", finalScoreText = "0", bestAfterText = "";
+    private string howToWheelText = "", howToKeysText = "", howToObstacleText = "", howToCalText = "", howToAfterGridText = "";
+    private string calDoneText = "", calSkipText = "", calSkipWheelText = "";
     private bool textDirty = true;
     private int remLane = int.MinValue, remJump = int.MinValue, remDuck = int.MinValue;
+    private GUIStyle promptStyle, cellStyle, cellTitleStyle;   // big calibration instruction, text in the button grid
+
+    // Same timing as WheelController.ino (CAL_GET_READY_MS, CAL_AVERAGE_MS, CAL_STILL_GYRO_DPS).
+    const float CalGetReadySeconds = 1.5f;
+    const float CalMeasureSeconds = 1.5f;
+    const float CalStillGyro = 25f;
+
+    // Enter Play Mode Options are on in this project (no domain reload), so static
+    // fields and events keep their values from the last Play session. Clear them
+    // here, before any scene object wakes up, so every Play starts fresh.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics()
+    {
+        Instance = null;
+        OnGameStarted = null;
+        OnGameOver = null;
+        OnLevelChanged = null;
+        OnMenuOpened = null;
+        CameraShakeOn = true;
+    }
 
     void Awake()
     {
         Instance = this;
         CurrentState = State.Menu;
         StartFrame = -1;
+        Score = 0f;
+        Time.timeScale = 1f;
+        page = Page.Main;
+        prevPage = Page.Main;
+        selected = 0;
+        howToScroll = howToScrollTarget = howToMaxScroll = 0f;
+        textDirty = true;
+        remLane = remJump = remDuck = int.MinValue;
+        // The rest of the screen state (Enter Play Mode Options: the scene is not reloaded).
+        menuAlpha = hudAlpha = overlayAlpha = 0f;
+        overlayState = State.Paused;
+        highlight = 0f;
+        bumpTime = -100f;
+        bumpRow = -1;
+        bumpDir = 1;
+        flash = levelDip = scorePulse = menuRoll = 0f;
+        lastHundreds = 0;
+        newBest = newBestShown = false;
+        runStartTime = gameOverTime = -100f;
+        lastScore = lastBest = -1;
+        styleSize = -1;
+        cellTexts = null;
+        measureW0 = measureW1 = gridTextW = -1f;
+        measureVer0 = measureVer1 = gridFont = -1;
+        mouseSeen = false;
+        failReasonShown = null;
         // We only use GUI (not GUILayout), so Unity can skip the extra "layout" call of OnGUI each frame.
         useGUILayout = false;
 
@@ -341,21 +423,37 @@ public class GameManager : MonoBehaviour
     // ---------------- commands ----------------
 
     bool WheelIsCalibrating { get { return WheelInput.Instance != null && WheelInput.Instance.IsCalibrating; } }
+    // The calibration steps or the "Calibrated!" card are on screen.
+    bool WheelScreenShowing { get { return WheelInput.Instance != null && WheelInput.Instance.IsShowingCalibration; } }
 
-    // After every calibration: use the wheel's real trigger angles for the reminder.
+    // WheelInput asks this before it starts the calibration: only in the menu
+    // or on the game over screen, never in the middle of a run.
+    public bool CanShowWheelCalibration
+    {
+        get { return CurrentState == State.Menu || CurrentState == State.Ready || CurrentState == State.GameOver; }
+    }
+
+    // After a calibration: use the wheel's real trigger angles for the reminder.
     void UseCalibratedAngles()
+    {
+        SyncWheelAngles();
+        if (CurrentState == State.Playing) runStartTime = Time.unscaledTime;   // show the reminder again
+    }
+
+    // Copies the trigger angles the wheel printed (they can arrive a little after
+    // "done", for example after a reconnect), so the reminder and How to Play match.
+    void SyncWheelAngles()
     {
         WheelInput wheel = WheelInput.Instance;
         if (wheel == null) return;
         if (wheel.LaneTurnDegrees > 0f) laneTurnDegrees = wheel.LaneTurnDegrees;
         if (wheel.JumpTiltDegrees > 0f) jumpTiltDegrees = wheel.JumpTiltDegrees;
         if (wheel.DuckTiltDegrees > 0f) duckTiltDegrees = wheel.DuckTiltDegrees;
-        if (CurrentState == State.Playing) runStartTime = Time.unscaledTime;   // show the reminder again
     }
 
     void HandleCommand(string command)
     {
-        if (WheelIsCalibrating) return;      // the wheel is busy; the screen shows the steps
+        if (WheelScreenShowing) return;      // the wheel is busy; the screen shows the steps
         switch (CurrentState)
         {
             case State.Menu:
@@ -373,7 +471,21 @@ public class GameManager : MonoBehaviour
 
     void HandleMenuCommand(string c)
     {
-        int count = page == Page.Main ? mainItems.Length : page == Page.Settings ? settingsItems.Length : 1;
+        if (page == Page.HowToPlay)
+        {
+            // Tilt up / down scrolls when the page does not fit. Any other button
+            // (or tilt when it fits) goes back, so the footer hint is always true.
+            if ((IsUp(c) || IsDown(c)) && howToMaxScroll > 0.5f)
+            {
+                float step = IsUp(c) ? -howToScrollStep : howToScrollStep;
+                howToScrollTarget = Mathf.Clamp(howToScrollTarget + step, 0f, howToMaxScroll);
+                return;
+            }
+            OpenPage(Page.Main, ItemHowTo);
+            return;
+        }
+
+        int count = page == Page.Main ? mainItems.Length : settingsItems.Length;
 
         if (IsUp(c))   { selected = (selected - 1 + count) % count; return; }
         if (IsDown(c)) { selected = (selected + 1) % count; return; }
@@ -393,10 +505,6 @@ public class GameManager : MonoBehaviour
             if (onBack && (IsSelect(c) || c == "RIGHT")) { OpenPage(Page.Main, ItemSettings); return; }
             if (IsSelect(c) || c == "LEFT" || c == "RIGHT") ToggleSetting(selected);
         }
-        else   // How to Play: any back or select goes back
-        {
-            if (IsBack(c) || IsSelect(c) || c == "LEFT" || c == "RIGHT") OpenPage(Page.Main, ItemHowTo);
-        }
     }
 
     void ActivateMain(int index)
@@ -413,6 +521,7 @@ public class GameManager : MonoBehaviour
         selected = select;
         highlight = select;           // the highlight jumps here; it only glides within a page
         pageTime = Time.unscaledTime;
+        if (p == Page.HowToPlay) howToScroll = howToScrollTarget = 0f;   // start at the top
     }
 
     void HandlePlayingCommand(string c)
@@ -449,6 +558,10 @@ public class GameManager : MonoBehaviour
         newBestShown = false;
         if (restart) transitionFade = 0.9f;           // a quick fade from dark hides the jump back to the start
         if (OnGameStarted != null) OnGameStarted();   // player and spawner reset themselves
+        // One line per run, so the Console shows the run really started (and with what numbers).
+        Debug.Log("GameManager: run started. Level " + levelNames[(int)CurrentLevel] + ", difficulty " + difficultyNames[(int)CurrentDifficulty] +
+                  ", speed " + CurrentSpeed.ToString("0.0") + " (max " + MaxSpeedNow.ToString("0.0") + "), gap x" + GapMultiplier.ToString("0.00") +
+                  ", timeScale " + Time.timeScale + ", listeners " + (OnGameStarted != null ? OnGameStarted.GetInvocationList().Length : 0));
     }
 
     void GoToMenu()
@@ -507,7 +620,10 @@ public class GameManager : MonoBehaviour
     void Update()
     {
         UpdateAnimations();
-        // Calibrating in the middle of a run? Pause so the player does not crash.
+        SyncWheelAngles();
+        // WheelInput waits for the menu before it calibrates. If the wheel still
+        // starts calibrating during a run (for example an old sketch that restarted),
+        // pause so the player does not crash.
         if (IsPlaying && WheelIsCalibrating) SetPaused(true);
         if (!IsPlaying) return;
         Score += Time.deltaTime * 10f;     // 10 points per second survived
@@ -543,6 +659,7 @@ public class GameManager : MonoBehaviour
         levelDip = Mathf.Max(0f, levelDip - dt * 3f);
         scorePulse = Mathf.Max(0f, scorePulse - dt * 1.6f);
         if (inMenu) menuRoll = Mathf.MoveTowards(menuRoll, menuScrollSpeed, dt * 3f);
+        howToScroll += (howToScrollTarget - howToScroll) * (1f - Mathf.Exp(-14f * dt));   // smooth scrolling
     }
 
     // ---------------- styles and text ----------------
@@ -584,6 +701,16 @@ public class GameManager : MonoBehaviour
             infoStyle.richText = true;
             bodyStyle.wordWrap = true;
             bodyStyle.richText = true;
+            promptStyle = NewStyle(TextAnchor.UpperCenter, true);
+            promptStyle.wordWrap = true;
+            cellStyle = NewStyle(TextAnchor.UpperLeft, false);
+            cellStyle.wordWrap = true;
+            cellStyle.richText = true;
+            cellTitleStyle = NewStyle(TextAnchor.MiddleLeft, true);
+            cellTitleStyle.clipping = TextClipping.Clip;     // never spill out of a small card
+            howToStyle = NewStyle(TextAnchor.UpperLeft, false);
+            howToStyle.wordWrap = true;
+            howToStyle.richText = true;
 
             // Cards: the rounded texture is drawn "9-slice", so the corners
             // keep their shape at any size.
@@ -613,6 +740,10 @@ public class GameManager : MonoBehaviour
             smallStyle.fontSize = Mathf.Max(12, (int)(u / 40f));
             infoStyle.fontSize = Mathf.Max(12, (int)(u / 42f));
             bodyStyle.fontSize = Mathf.Max(12, (int)(u / 39f));
+            promptStyle.fontSize = Mathf.Max(18, (int)(u / 21f));
+            cellStyle.fontSize = Mathf.Max(10, (int)(u / 50f));
+            cellTitleStyle.fontSize = chipStyle.fontSize;
+            howToStyle.fontSize = Mathf.Max(11, (int)(u / 46f));
         }
     }
 
@@ -676,20 +807,45 @@ public class GameManager : MonoBehaviour
             remLane = lane; remJump = jump; remDuck = duck;
             reminderText = "Move the wheel as far as you did in calibration:  turn ~" + lane +
                            "° to change lanes,  tilt up ~" + jump + "° to jump,  tilt down ~" + duck + "° to duck";
-            howToText =
-                "<b>Steer with the wheel</b>\n" +
-                "  Turn left / right  ->  change lane  (about " + lane + "°)\n" +
-                "  Tilt up  ->  jump  (about " + jump + "°)\n" +
-                "  Tilt down  ->  duck  (about " + duck + "°)\n" +
-                "  Bring the wheel back to the middle between moves.\n\n" +
-                "<b>Obstacles</b>\n" +
-                "  <color=#FFD84A>Yellow bump</color>  ->  jump over it\n" +
-                "  <color=#4FD8F0>Blue bar</color>  ->  duck under it\n" +
-                "  <color=#E85050>Red wall / long red train</color>  ->  change lane\n" +
-                "  Full-width bars cover every lane: you must jump or duck.\n\n" +
-                "<b>Keyboard</b>   A/D or arrows = lanes,  W/S = jump/duck,  P = pause,  Esc = end\n" +
-                "<b>Board buttons</b> (Module 1)   S2/S8 = up/jump, down/duck,  S4/S6 = left/right,  S5 = select,  S1 = back,  S3 = pause,  S7 = calibrate again\n\n" +
-                "<b>Tip</b>   Move the wheel as far as you did in calibration every time.";
+
+            // How to Play page (the button grid is drawn separately, see DrawButtonGrid).
+            howToAfterGridText =
+                "After a crash:  S2, S5 or S7 = play again,  S1, S8 or S9 = menu.\n" +
+                "While paused:  S3, S5 or S7 = go on,  S1 or S9 = menu.\n" +
+                "While the wheel calibrates:  hold S1 to skip.";
+            howToWheelText =
+                "Turn left / right  =  change lane  (about " + lane + "°)\n" +
+                "Tilt up (top away from you)  =  jump  (about " + jump + "°)\n" +
+                "Tilt down (top toward you)  =  duck  (about " + duck + "°)\n" +
+                "Bring the wheel back to the middle between moves.\n" +
+                "Menu: tilt = move up / down, turn = change a value, turn right = open. " +
+                "On Settings, go to Back and turn to leave.";
+            howToKeysText =
+                "A / D  or  Left / Right  =  change lane  (menu: change, open)\n" +
+                "W / S  or  Up / Down  =  jump / duck  (menu: move)\n" +
+                "Enter  =  pick, go on, play again\n" +
+                "P  =  pause / go on\n" +
+                "Esc  or  Backspace  =  end the run, back  (skip while calibrating)";
+            howToObstacleText =
+                "<color=#FFD84A>Yellow bump</color>  =  jump over it\n" +
+                "<color=#4FD8F0>Blue bar</color>  =  duck under it\n" +
+                "<color=#E85050>Red wall / long red train</color>  =  change lane\n" +
+                "Full-width bars cover every lane: you must jump or duck.";
+            howToCalText =
+                "The wheel is calibrated once per game launch, when it first connects (follow the steps on screen). " +
+                "Restarting or going back to the menu does not calibrate again.\n" +
+                "Do not want to use the wheel? Press <b>Esc</b> (or hold <b>S1</b> on the board for a second) during the calibration " +
+                "to skip it, then play with the Module 1 buttons or the keyboard.";
+            calDoneText =
+                "Turn about " + lane + "° to change lanes\n" +
+                "Tilt up about " + jump + "° to jump\n" +
+                "Tilt down about " + duck + "° to duck";
+            calSkipText =
+                "Play with the Module 1 buttons (turn the selector to Module 1):\n" +
+                "S4 / S6 = change lane,  S2 = jump,  S8 = duck,  S3 = pause,  S5 = pick";
+            calSkipWheelText = calSkipText + "\n" +
+                "The wheel still works too: turn about " + lane + "°, tilt up " + jump + "°, tilt down " + duck + "°.";
+            howToTextVersion++;                       // the How to Play page is measured again
         }
 
         int b = Mathf.FloorToInt(bestScore);
@@ -831,8 +987,11 @@ public class GameManager : MonoBehaviour
             float a = transitionFade * transitionFade * (3f - 2f * transitionFade);
             DrawPanel(new Rect(0f, 0f, w, h), new Color(0.02f, 0.03f, 0.07f, a));
         }
+        // Short wheel messages ("Wheel connected", "Wheel disconnected").
+        DrawWheelNotice();
+
         // The wheel's calibration steps, on top of everything.
-        if (WheelIsCalibrating)
+        if (WheelScreenShowing)
         {
             drawAlpha = 1f;
             DrawCalibration();
@@ -840,37 +999,266 @@ public class GameManager : MonoBehaviour
         drawAlpha = 1f;
     }
 
-    // Shows the wheel's calibration prompts, so the Serial Monitor is not needed.
+    // A small card for a few seconds when the wheel connects, disconnects or does not answer.
+    void DrawWheelNotice()
+    {
+        WheelInput wheel = WheelInput.Instance;
+        if (wheel == null || string.IsNullOrEmpty(wheel.Notice) || wheel.IsShowingCalibration) return;
+        float age = Time.unscaledTime - wheel.NoticeTime;
+        const float showFor = 4f;
+        if (age < 0f || age >= showFor) return;
+        drawAlpha = Mathf.Clamp01((showFor - age) / 0.5f) * Mathf.Clamp01(age / 0.2f);
+        float w = Screen.width, h = Screen.height;
+        float textW = Mathf.Min(w * 0.9f, TextWidth(wheel.Notice, smallStyle) + smallStyle.fontSize * 2f);
+        float cardH = smallStyle.fontSize * 2.2f;
+        Rect card = new Rect((w - textW) * 0.5f, h * 0.70f, textW, cardH);
+        DrawCard(card, new Color(0.02f, 0.03f, 0.08f, 0.8f));
+        DrawPanel(new Rect(card.x + Corner, card.y, card.width - 2f * Corner, 2f), accent);
+        PlainLabel(new Rect(card.x, card.y + (cardH - smallStyle.fontSize * 1.3f) * 0.5f, card.width, cardH), wheel.Notice, smallStyle, Color.white);
+        drawAlpha = 1f;
+    }
+
+    // ---------------- calibration screen ----------------
+
+    // Shows the wheel's calibration on screen, so the Serial Monitor is not needed:
+    //   a row of 5 steps (a check mark on each captured pose), the current
+    //   instruction in big letters, what the wheel is doing right now
+    //   ("hold still... measuring" with a bar), a clear message if a try failed,
+    //   and at the end a "Calibrated!" card with the angles to use.
     void DrawCalibration()
     {
-        float w = Screen.width, h = Screen.height;
-        DrawPanel(new Rect(0f, 0f, w, h), new Color(0.02f, 0.03f, 0.07f, 0.82f));
+        WheelInput wheel = WheelInput.Instance;
+        float w = Screen.width, h = Screen.height, ui = UiSize;
+        float now = Time.unscaledTime;
+        DrawPanel(new Rect(0f, 0f, w, h), new Color(0.02f, 0.03f, 0.07f, 0.86f));
 
-        float cardW = Mathf.Min(w * 0.9f, Mathf.Max(420f, h * 1.0f));
-        float cardH = Mathf.Min(h * 0.8f, titleStyle.fontSize * 1.6f + bodyStyle.fontSize * 12f);
+        bool finished = wheel.Stage == WheelInput.CalibrationStage.Finished;
+        bool asking = wheel.Stage == WheelInput.CalibrationStage.Asking;
+        float pad = Mathf.Round(ui * 0.035f);
+        float cardW = Mathf.Min(w * 0.94f, Mathf.Max(420f, ui * 1.15f));
+        float innerW = cardW - pad * 2f;
+        float cardH = Mathf.Min(h * 0.94f, Mathf.Max(360f, ui * 0.82f));
         Rect card = new Rect((w - cardW) * 0.5f, (h - cardH) * 0.5f, cardW, cardH);
-        DrawCard(card, new Color(0.08f, 0.10f, 0.16f, 0.95f));
-        float pad = bodyStyle.fontSize * 1.2f;
+        DrawCard(card, new Color(0.07f, 0.09f, 0.15f, 0.97f));
+        Color top = finished ? (wheel.WasSkipped ? accent : new Color(0.45f, 0.9f, 0.5f)) : accent;
+        DrawPanel(new Rect(card.x + Corner, card.y, card.width - 2f * Corner, Mathf.Max(3f, ui * 0.005f)), top);
 
-        Rect title = new Rect(card.x, card.y + pad * 0.6f, card.width, titleStyle.fontSize * 1.3f);
-        ShadowLabel(title, "CALIBRATE THE WHEEL", hintStyle, new Color(1f, 0.82f, 0.25f));
-        float y = title.y + hintStyle.fontSize * 1.8f;
-        PlainLabel(new Rect(card.x + pad, y, card.width - pad * 2f, bodyStyle.fontSize * 2.6f),
-                   "Do each move the way you will play, and hold it still until it says \"captured\".",
-                   bodyStyle, new Color(1f, 1f, 1f, 0.75f));
-        y += bodyStyle.fontSize * 2.8f;
+        float x = card.x + pad;
+        float y = card.y + pad * 0.7f;
+        PlainLabel(new Rect(card.x, y, card.width, chipStyle.fontSize * 1.5f), "WHEEL CALIBRATION", chipStyle, accent);
+        y += chipStyle.fontSize * 2.0f;
 
-        // The latest steps from the wheel. The newest one is the brightest.
-        IList<string> messages = WheelInput.Instance.RecentMessages;
-        for (int i = 0; i < messages.Count; i++)
+        // ---- 5 steps in a row: check mark = captured, gold = now ----
+        y = DrawStepRow(wheel, x, y, innerW, finished && !wheel.WasSkipped) + pad * 0.5f;   // skipped: no check marks
+
+        // ---- the main text ----
+        string big;
+        Color bigColor = Color.white;
+        if (finished)
         {
-            bool newest = i == messages.Count - 1;
-            string text = messages[i];
-            Color c = newest ? Color.white : new Color(1f, 1f, 1f, 0.45f);
-            if (text.StartsWith("CALIBRATION FAILED")) c = new Color(1f, 0.5f, 0.45f);
-            else if (text == "captured") c = new Color(0.5f, 0.95f, 0.55f, newest ? 1f : 0.6f);
-            PlainLabel(new Rect(card.x + pad, y, card.width - pad * 2f, bodyStyle.fontSize * 2.4f), text, bodyStyle, c);
-            y += bodyStyle.fontSize * 2.0f;
+            big = wheel.WasSkipped ? "Calibration skipped" : "Calibrated!";
+            bigColor = wheel.WasSkipped ? accent : new Color(0.55f, 0.95f, 0.6f);
+        }
+        else if (asking)
+        {
+            big = wheel.AskAttempts > 1 ? "Still waiting for the wheel..." : "Connecting to the wheel...";   // fixed strings, no garbage
+        }
+        else if (wheel.CalibrationStep <= 0)
+        {
+            big = "Get ready...";
+        }
+        else
+        {
+            big = wheel.StepPrompt;
+        }
+
+        if (!finished && !asking && wheel.CalibrationStep > 0)
+        {
+            PlainLabel(new Rect(card.x, y, card.width, hintStyle.fontSize * 1.5f),
+                       stepLabels[Mathf.Clamp(wheel.CalibrationStep, 0, stepLabels.Length - 1)], hintStyle, new Color(accent.r, accent.g, accent.b, 0.95f));
+            y += hintStyle.fontSize * 1.6f;
+        }
+        content.text = big;
+        float bigH = promptStyle.CalcHeight(content, innerW);
+        ShadowLabel(new Rect(x, y, innerW, bigH + 4f), big, promptStyle, bigColor);
+        y += bigH + pad * 0.5f;
+
+        // ---- below it: status, failure, summary ----
+        if (finished)
+        {
+            string text = !wheel.WasSkipped ? calDoneText : (wheel.SkipWheelWorks ? calSkipWheelText : calSkipText);
+            content.text = text;
+            float th = smallStyle.CalcHeight(content, innerW);
+            PlainLabel(new Rect(x, y, innerW, th + 4f), text, smallStyle, new Color(1f, 1f, 1f, 0.92f));
+            y += th + pad * 0.5f;
+            if (wheel.WasSkipped && wheel.SkipWheelWorks && wheel.SkipUsedSaved)
+            {
+                PlainLabel(new Rect(x, y, innerW, smallStyle.fontSize * 1.5f), "(the wheel uses the saved calibration from the sketch)", smallStyle, new Color(1f, 1f, 1f, 0.55f));
+                y += smallStyle.fontSize * 1.6f;
+            }
+            // The card closes by itself: a bar shows how long is left.
+            float left = Mathf.Clamp01(1f - (now - wheel.FinishedTime) / Mathf.Max(0.1f, wheel.summarySeconds));
+            float barW = innerW * 0.5f, barH = Mathf.Max(3f, ui * 0.006f);
+            float by = card.yMax - pad - smallStyle.fontSize * 1.6f - barH * 3f;
+            DrawPanel(new Rect(card.x + (card.width - barW) * 0.5f, by, barW, barH), new Color(1f, 1f, 1f, 0.15f));
+            DrawPanel(new Rect(card.x + (card.width - barW) * 0.5f, by, barW * left, barH), top);
+            PlainLabel(new Rect(card.x, card.yMax - pad - smallStyle.fontSize * 1.4f, card.width, smallStyle.fontSize * 1.5f),
+                       "Press any button to go on", smallStyle, new Color(1f, 1f, 1f, 0.6f));
+            return;
+        }
+
+        DrawCalibrationStatus(wheel, x, y, innerW, asking, now);
+
+        // A try that failed: say why, and that it starts again (the board restarts by itself).
+        float failAge = now - wheel.FailureTime;
+        if (failAge >= 0f && failAge < 6f && !string.IsNullOrEmpty(wheel.FailureReason))
+        {
+            if (!ReferenceEquals(failReasonShown, wheel.FailureReason))
+            {
+                failReasonShown = wheel.FailureReason;      // build the text only when the reason changes
+                failText = "That did not work: " + wheel.FailureReason + "\nStarting again from step 1.";
+            }
+            string fail = failText;
+            content.text = fail;
+            float fh = smallStyle.CalcHeight(content, innerW - pad);
+            float fy = card.yMax - pad * 1.2f - smallStyle.fontSize * 1.6f - fh - pad * 0.6f;
+            float a = Mathf.Clamp01((6f - failAge) / 0.6f);
+            float oldAlpha = drawAlpha;
+            drawAlpha = a;
+            DrawCard(new Rect(x, fy - pad * 0.3f, innerW, fh + pad * 0.6f), new Color(0.55f, 0.12f, 0.12f, 0.85f));
+            PlainLabel(new Rect(x + pad * 0.5f, fy, innerW - pad, fh + 4f), fail, smallStyle, Color.white);
+            drawAlpha = oldAlpha;
+        }
+
+        // How to skip, always at the bottom of the card.
+        PlainLabel(new Rect(card.x, card.yMax - pad - smallStyle.fontSize * 1.4f, card.width, smallStyle.fontSize * 1.5f),
+                   "Esc or Backspace (or hold S1 on the board) = skip, and play with the buttons", smallStyle, new Color(1f, 1f, 1f, 0.6f));
+    }
+
+    // The 5 poses as rounded boxes joined by a line. Returns the y under the row.
+    float DrawStepRow(WheelInput wheel, float x, float y, float width, bool allDone)
+    {
+        int n = WheelInput.CalibrationSteps;
+        float node = Mathf.Round(Mathf.Min(width / (n * 1.9f), UiSize * 0.07f));
+        float gap = (width - node * n) / (n - 1);
+        float lineH = Mathf.Max(2f, node * 0.06f);
+        // The line behind the boxes, gold up to the current step.
+        int doneCount = 0;
+        for (int i = 0; i < n; i++) if (allDone || wheel.IsStepCaptured(i)) doneCount++;
+        DrawPanel(new Rect(x + node * 0.5f, y + (node - lineH) * 0.5f, width - node, lineH), new Color(1f, 1f, 1f, 0.15f));
+        if (doneCount > 0)
+        {
+            // From the first box to the last captured one, and half way on to the next.
+            float doneW = Mathf.Min(width - node, (doneCount - 1) * (node + gap) + (allDone ? 0f : (node + gap) * 0.5f));
+            DrawPanel(new Rect(x + node * 0.5f, y + (node - lineH) * 0.5f, doneW, lineH), new Color(0.45f, 0.9f, 0.5f, 0.8f));
+        }
+
+        float pulse = 0.6f + 0.4f * Mathf.Sin(Time.unscaledTime * 5f);
+        for (int i = 0; i < n; i++)
+        {
+            Rect r = new Rect(x + i * (node + gap), y, node, node);
+            bool done = allDone || wheel.IsStepCaptured(i);
+            bool current = !allDone && !done && wheel.CalibrationStep == i + 1;
+            if (done)
+            {
+                DrawCard(r, new Color(0.30f, 0.78f, 0.40f, 1f));
+                DrawCheck(r, Color.white);
+            }
+            else if (current)
+            {
+                DrawCard(new Rect(r.x - 3f, r.y - 3f, r.width + 6f, r.height + 6f), new Color(accent.r, accent.g, accent.b, 0.35f * pulse));
+                DrawCard(r, accent);
+                PlainLabel(r, stepNumbers[i], valueStyle, darkText);
+            }
+            else
+            {
+                DrawCard(r, new Color(1f, 1f, 1f, 0.12f));
+                PlainLabel(r, stepNumbers[i], valueStyle, new Color(1f, 1f, 1f, 0.55f));
+            }
+            Color labelColor = current ? accent : new Color(1f, 1f, 1f, done ? 0.85f : 0.5f);
+            PlainLabel(new Rect(r.x - gap * 0.5f, r.yMax + node * 0.12f, node + gap, chipStyle.fontSize * 1.5f), WheelInput.StepName(i), chipStyle, labelColor);
+        }
+        return y + node + node * 0.12f + chipStyle.fontSize * 1.6f;
+    }
+
+    // A check mark made of small squares (no special font character needed).
+    void DrawCheck(Rect r, Color color)
+    {
+        float t = Mathf.Max(2f, r.width * 0.11f);           // line thickness
+        // Short leg (0.24, 0.52) -> (0.42, 0.70), long leg -> (0.78, 0.30), in parts of the box.
+        DrawDots(r, 0.24f, 0.52f, 0.42f, 0.70f, t, color);
+        DrawDots(r, 0.42f, 0.70f, 0.78f, 0.30f, t, color);
+    }
+
+    void DrawDots(Rect r, float x0, float y0, float x1, float y1, float t, Color color)
+    {
+        float ax = r.x + x0 * r.width, ay = r.y + y0 * r.height;
+        float bx = r.x + x1 * r.width, by = r.y + y1 * r.height;
+        float len = Mathf.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+        int count = Mathf.Max(2, Mathf.CeilToInt(len / (t * 0.35f)));
+        for (int i = 0; i <= count; i++)
+        {
+            float k = i / (float)count;
+            float px = ax + (bx - ax) * k, py = ay + (by - ay) * k;
+            DrawPanel(new Rect(px - t * 0.5f, py - t * 0.5f, t, t), color);
+        }
+    }
+
+    // One line about what the wheel is doing right now, and a bar while it measures.
+    void DrawCalibrationStatus(WheelInput wheel, float x, float y, float width, bool asking, float now)
+    {
+        string status;
+        Color color = new Color(1f, 1f, 1f, 0.8f);
+        float bar = -1f;
+        if (asking)
+        {
+            int dots = (int)(now * 2f) % 3;
+            status = wheel.AskAttempts > 1 ? noAnswerDots[dots] : waitingDots[dots];
+            color = new Color(1f, 1f, 1f, 0.6f);
+        }
+        else if (wheel.CalibrationStep <= 0)
+        {
+            status = "The steps start in a moment.";
+        }
+        else if (wheel.IsMeasuring)
+        {
+            status = "Hold still... measuring";
+            color = new Color(0.55f, 0.95f, 0.6f);
+            bar = Mathf.Clamp01((now - wheel.MeasureStartTime) / CalMeasureSeconds);
+        }
+        else if (now - wheel.MovedTime < 2.5f)
+        {
+            status = "You moved. Hold still, it measures again.";
+            color = new Color(1f, 0.65f, 0.35f);
+        }
+        else if (now - wheel.StepStartTime < CalGetReadySeconds)
+        {
+            status = "Get ready...";
+        }
+        else if (now - wheel.WheelMotionTime < 1.5f && wheel.WheelMotion >= CalStillGyro)
+        {
+            status = "The wheel is moving. Hold it still in this position.";
+            color = new Color(1f, 0.85f, 0.4f);
+        }
+        else
+        {
+            status = wheel.CalibrationStep == 1 ? "Hold the wheel still" : "Move into position, then hold still";
+        }
+
+        // hintStyle does not wrap elsewhere; let it wrap just for this line (narrow windows).
+        hintStyle.wordWrap = true;
+        content.text = status;
+        float sh = hintStyle.CalcHeight(content, width);
+        ShadowLabel(new Rect(x, y, width, sh + 4f), status, hintStyle, color);
+        hintStyle.wordWrap = false;
+        y += sh + hintStyle.fontSize * 0.5f;
+
+        if (bar >= 0f)
+        {
+            float barW = width * 0.6f, barH = Mathf.Max(4f, UiSize * 0.008f);
+            float bx = x + (width - barW) * 0.5f;
+            DrawPanel(new Rect(bx, y, barW, barH), new Color(1f, 1f, 1f, 0.15f));
+            DrawPanel(new Rect(bx, y, barW * bar, barH), new Color(0.45f, 0.9f, 0.5f));
         }
     }
 
@@ -1061,12 +1449,23 @@ public class GameManager : MonoBehaviour
     void HandleMouse(int count, float x, float top, float width, float rowH, float step)
     {
         if (CurrentState != State.Menu && CurrentState != State.Ready) return;   // not while fading out
+        if (WheelScreenShowing) return;                                          // the calibration screen is on top
         Event e = Event.current;
+        // A game gets no "mouse moved" events, so compare the mouse position at each
+        // repaint. Only a real move selects a row (a mouse resting on a row does not
+        // fight the wheel or the keyboard).
+        bool moved = false;
+        if (e.type == EventType.Repaint || e.type == EventType.MouseMove)
+        {
+            moved = mouseSeen && (e.mousePosition.x != lastMouse.x || e.mousePosition.y != lastMouse.y);
+            lastMouse = e.mousePosition;
+            mouseSeen = true;
+        }
         for (int i = 0; i < count; i++)
         {
             Rect row = new Rect(x, top + i * step, width, rowH);
             if (!row.Contains(e.mousePosition)) continue;
-            if (e.type == EventType.MouseMove && i != selected) selected = i;
+            if (moved && i != selected) selected = i;
             if (e.type == EventType.MouseDown)
             {
                 selected = i;
@@ -1302,15 +1701,21 @@ public class GameManager : MonoBehaviour
 
     // ---- how to play page ----
 
+    // Every control on one page: the 9 Module 1 buttons as a 3 x 3 grid (what each
+    // does in the menu and in the game), the wheel moves, the keyboard keys, the
+    // obstacles and the calibration. Wide windows get two columns. If it still does
+    // not fit, the page scrolls (tilt up / down, W / S, or the mouse wheel).
     void DrawHowToPlay(float panelW, float top, float bottom, float shiftX, bool live)
     {
         float baseAlpha = drawAlpha;
         float appear = live ? RowAppear(0) : 1f;
         drawAlpha = baseAlpha * appear;
-        float x = (Screen.width - panelW) * 0.5f + shiftX + (1f - appear) * RowHeight * 0.8f;
+        float w = Screen.width;
+        float boxW = Mathf.Min(w * 0.94f, Mathf.Max(panelW, UiSize * 1.5f));   // wider than the menu, so two columns fit
+        float x = (w - boxW) * 0.5f + shiftX + (1f - appear) * RowHeight * 0.8f;
         float boxH = Mathf.Max(bodyStyle.fontSize * 6f, bottom - top);
-        Rect box = new Rect(x, top, panelW, boxH);
-        DrawCard(box, new Color(0f, 0f, 0f, 0.5f));
+        Rect box = new Rect(x, top, boxW, boxH);
+        DrawCard(box, new Color(0f, 0f, 0f, 0.55f));
 
         // Gold header strip with the page name.
         float headH = Mathf.Round(valueStyle.fontSize * 1.9f);
@@ -1318,16 +1723,191 @@ public class GameManager : MonoBehaviour
         DrawCard(head, new Color(accent.r, accent.g, accent.b, 0.9f));
         PlainLabel(head, "HOW TO PLAY", valueStyle, darkText);
 
-        // Rich text for the colored obstacle names. No shadow here (the colored words
-        // would get a colored shadow too). GUI.color fades the colored words as well.
-        content.text = howToText;
-        bodyStyle.normal.textColor = Color.white;
+        // The area the page content is drawn in (it is clipped to this area).
+        float m = howToStyle.fontSize;
+        Rect view = new Rect(box.x + m, head.yMax + m * 0.6f, box.width - m * 2f, box.yMax - head.yMax - m * 1.1f);
+        if (view.height < 10f || view.width < 40f) { drawAlpha = baseAlpha; return; }
+        float colGap = m * 1.5f;
+        bool twoCols = (view.width - colGap) * 0.5f >= howToStyle.fontSize * 20f;
+
+        // Measure first. If it does not fit, leave room for the scroll bar and measure again.
+        float contentW = view.width;
+        float contentH = MeasureHowTo(contentW, colGap, twoCols);
+        float barRoom = Mathf.Max(6f, m * 0.6f);
+        if (contentH > view.height)
+        {
+            contentW = view.width - barRoom;
+            contentH = MeasureHowTo(contentW, colGap, twoCols);
+        }
+        float maxScroll = Mathf.Max(0f, contentH - view.height);
+
+        if (live)
+        {
+            howToMaxScroll = maxScroll;
+            howToScrollStep = Mathf.Max(40f, view.height * 0.35f);
+            // Mouse wheel scrolls too.
+            Event e = Event.current;
+            if (maxScroll > 0f && e != null && e.type == EventType.ScrollWheel && box.Contains(e.mousePosition))
+            {
+                howToScrollTarget += e.delta.y * m * 1.5f;
+                e.Use();
+            }
+            howToScrollTarget = Mathf.Clamp(howToScrollTarget, 0f, maxScroll);
+        }
+        float scroll = Mathf.Clamp(howToScroll, 0f, maxScroll);
+
+        // Scroll bar on the right, only when needed.
+        if (maxScroll > 0f)
+        {
+            float trackW = Mathf.Max(3f, barRoom * 0.45f);
+            Rect track = new Rect(view.xMax - trackW, view.y, trackW, view.height);
+            DrawPanel(track, new Color(1f, 1f, 1f, 0.1f));
+            float thumbH = Mathf.Max(m * 2f, view.height * view.height / contentH);
+            float thumbY = view.y + (view.height - thumbH) * (scroll / maxScroll);
+            DrawPanel(new Rect(track.x, thumbY, trackW, thumbH), new Color(accent.r, accent.g, accent.b, 0.8f));
+        }
+
+        GUI.BeginGroup(view);                    // inside the group (0, 0) is the top left of 'view', and nothing draws outside it
+        LayoutHowTo(contentW, colGap, twoCols, true, -scroll);
+        GUI.EndGroup();
+        drawAlpha = baseAlpha;
+    }
+
+    // The height of the How to Play content. OnGUI runs several times per frame,
+    // so the last two answers are kept and only measured again when the width,
+    // the font size or the text changed.
+    float MeasureHowTo(float width, float colGap, bool twoCols)
+    {
+        int font = howToStyle.fontSize;
+        if (width == measureW0 && twoCols == measureTwo0 && font == measureFont0 && howToTextVersion == measureVer0) return measureH0;
+        if (width == measureW1 && twoCols == measureTwo1 && font == measureFont1 && howToTextVersion == measureVer1) return measureH1;
+        float h = LayoutHowTo(width, colGap, twoCols, false, 0f);
+        // Keep this one, and move the older one down.
+        measureW1 = measureW0; measureH1 = measureH0; measureTwo1 = measureTwo0; measureFont1 = measureFont0; measureVer1 = measureVer0;
+        measureW0 = width; measureH0 = h; measureTwo0 = twoCols; measureFont0 = font; measureVer0 = howToTextVersion;
+        return h;
+    }
+
+    // Lays out (and draws when draw is true) the How to Play content inside the
+    // clipped area, starting at y = yStart. Returns the height of the content.
+    float LayoutHowTo(float width, float colGap, bool twoCols, bool draw, float yStart)
+    {
+        float colW = twoCols ? (width - colGap) * 0.5f : width;
+        float rightX = twoCols ? colW + colGap : 0f;
+        float sectionGap = Mathf.Round(howToStyle.fontSize * 0.9f);
+
+        // Left column (or the top): the buttons, then the calibration note.
+        float yl = yStart;
+        yl = HowToHeader(0f, yl, colW, "BOARD BUTTONS   (turn the selector to Module 1)", draw);
+        yl = DrawButtonGrid(0f, yl, colW, draw);
+        yl = HowToText(0f, yl, colW, howToAfterGridText, cellStyle, draw) + sectionGap;
+        if (twoCols)
+        {
+            yl = HowToHeader(0f, yl, colW, "CALIBRATION", draw);
+            yl = HowToText(0f, yl, colW, howToCalText, howToStyle, draw) + sectionGap;
+        }
+
+        // Right column (or below the buttons): the wheel, the keyboard and the obstacles.
+        float yr = twoCols ? yStart : yl;
+        yr = HowToHeader(rightX, yr, colW, "STEERING WHEEL", draw);
+        yr = HowToText(rightX, yr, colW, howToWheelText, howToStyle, draw) + sectionGap;
+        yr = HowToHeader(rightX, yr, colW, "KEYBOARD", draw);
+        yr = HowToText(rightX, yr, colW, howToKeysText, howToStyle, draw) + sectionGap;
+        yr = HowToHeader(rightX, yr, colW, "OBSTACLES", draw);
+        yr = HowToText(rightX, yr, colW, howToObstacleText, howToStyle, draw) + sectionGap;
+        if (!twoCols)
+        {
+            yr = HowToHeader(rightX, yr, colW, "CALIBRATION", draw);
+            yr = HowToText(rightX, yr, colW, howToCalText, howToStyle, draw) + sectionGap;
+        }
+        return Mathf.Max(yl, yr) - sectionGap - yStart;
+    }
+
+    // A small gold section title with a thin line under it. Returns the y below it.
+    float HowToHeader(float x, float y, float width, string title, bool draw)
+    {
+        float h = Mathf.Round(captionStyle.fontSize * 1.7f);
+        if (draw)
+        {
+            PlainLabel(new Rect(x, y, width, h), title, captionStyle, accent);
+            DrawPanel(new Rect(x, y + h - 2f, width, 1f), new Color(accent.r, accent.g, accent.b, 0.35f));
+        }
+        return y + h + Mathf.Round(captionStyle.fontSize * 0.4f);
+    }
+
+    // Wrapped rich text (for the colored words). GUI.color fades the colored words too.
+    float HowToText(float x, float y, float width, string text, GUIStyle style, bool draw)
+    {
+        content.text = text;
+        float h = style.CalcHeight(content, width);
+        if (draw) RichLabel(new Rect(x, y, width, h + 4f), text, style, new Color(1f, 1f, 1f, 0.9f));
+        return y + h;
+    }
+
+    // Rich text label with no shadow (colored words would get a colored shadow too).
+    void RichLabel(Rect r, string text, GUIStyle style, Color color)
+    {
+        if (drawAlpha * color.a <= 0.003f) return;
+        content.text = text;
+        style.normal.textColor = color;
         Color old = GUI.color;
         GUI.color = new Color(1f, 1f, 1f, drawAlpha);
-        float m = bodyStyle.fontSize;
-        GUI.Label(new Rect(box.x + m, head.yMax + m * 0.5f, box.width - m * 2f, box.yMax - head.yMax - m * 0.6f), content, bodyStyle);
+        GUI.Label(r, content, style);
         GUI.color = old;
-        drawAlpha = baseAlpha;
+    }
+
+    // The Module 1 buttons, laid out like the panel: S1 S2 S3 / S4 S5 S6 / S7 S8 S9.
+    // Each card: the S number, the action, and what it does in the menu and in the game.
+    private string[] cellTexts;
+
+    float DrawButtonGrid(float x, float y, float width, bool draw)
+    {
+        if (cellTexts == null)
+        {
+            cellTexts = new string[9];
+            for (int i = 0; i < 9; i++)
+            {
+                cellTexts[i] = "<color=#FFD84A>Menu</color>  " + buttonMenu[i] + "\n<color=#8FD8FF>Game</color>  " + buttonGame[i];
+            }
+        }
+        float gap = Mathf.Max(3f, Mathf.Round(cellStyle.fontSize * 0.5f));
+        float cellW = (width - gap * 2f) / 3f;
+        float p = Mathf.Round(cellStyle.fontSize * 0.55f);
+        float chipH = Mathf.Round(chipStyle.fontSize * 1.6f);
+        float chipW = Mathf.Round(chipStyle.fontSize * 2.4f);
+        float textW = Mathf.Max(10f, cellW - p * 2f);
+
+        // Every card is as tall as the tallest one, so the grid stays even.
+        // (Measured again only when the width or the font size changes.)
+        if (textW != gridTextW || cellStyle.fontSize != gridFont)
+        {
+            gridTextW = textW;
+            gridFont = cellStyle.fontSize;
+            gridLinesH = 0f;
+            for (int i = 0; i < 9; i++)
+            {
+                content.text = cellTexts[i];
+                gridLinesH = Mathf.Max(gridLinesH, cellStyle.CalcHeight(content, textW));
+            }
+        }
+        float linesH = gridLinesH;
+        float cellH = p + chipH + p * 0.4f + linesH + p;
+
+        if (draw)
+        {
+            for (int i = 0; i < 9; i++)
+            {
+                int col = i % 3, row = i / 3;
+                Rect r = new Rect(x + col * (cellW + gap), y + row * (cellH + gap), cellW, cellH);
+                DrawCard(r, new Color(1f, 1f, 1f, 0.08f));
+                Rect chip = new Rect(r.x + p, r.y + p, chipW, chipH);
+                DrawCard(chip, accent);
+                PlainLabel(chip, buttonChips[i], chipStyle, darkText);
+                PlainLabel(new Rect(chip.xMax + p * 0.6f, chip.y, r.xMax - chip.xMax - p * 1.4f, chipH), buttonNames[i], cellTitleStyle, Color.white);
+                RichLabel(new Rect(r.x + p, chip.yMax + p * 0.4f, textW, linesH + 4f), cellTexts[i], cellStyle, new Color(1f, 1f, 1f, 0.85f));
+            }
+        }
+        return y + cellH * 3f + gap * 2f + gap;
     }
 
     // ---- footer ----
@@ -1354,7 +1934,8 @@ public class GameManager : MonoBehaviour
         DrawPanel(new Rect(0f, footerTop, w, 1f), new Color(1f, 1f, 1f, 0.1f));
 
         float y = footerTop + pad;
-        if (howTo) DrawKeyRow(howToKeys, howToActions, HowToControlsText, y, chipH);
+        if (howTo && howToMaxScroll > 0.5f) DrawKeyRow(howToScrollKeys, howToScrollActions, HowToScrollText, y, chipH);
+        else if (howTo) DrawKeyRow(howToKeys, howToActions, HowToControlsText, y, chipH);
         else DrawKeyRow(footerKeys, footerActions, ControlsText, y, chipH);
 
         if (remH > 0f)

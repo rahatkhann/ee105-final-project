@@ -68,8 +68,23 @@ public class RenderSettingsSetup : MonoBehaviour
     private static RenderSettingsSetup active;
     private static float levelWarmth, levelTint, levelSaturation, levelContrast;
 
+    // Enter Play Mode Options are on in this project (no domain reload), so static
+    // fields keep their values from the last Play session. Clear them first.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics()
+    {
+        active = null;
+        levelWarmth = levelTint = levelSaturation = levelContrast = 0f;
+    }
+
     void Awake()
     {
+        // Start clean (Enter Play Mode Options: fields can keep values from before).
+        savedMsaa = savedCascades = -1;
+        savedShadowDistance = savedBorder = -1f;
+        colorAdjust = null;
+        whiteBalance = null;
+        baseWarmth = baseTint = 0f;
         active = this;
         urp = FindUrpAsset();
         SetupFrameRate();
