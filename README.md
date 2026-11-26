@@ -25,6 +25,7 @@ EE 105 final project: demo board steering wheel controller for a Unity lane runn
 | | Enter / Backspace / P / Esc | Select / back / pause / end |
 
 Come back to center between moves: each turn or tilt is one move. A turn and a tilt can happen together.
+The wheel only works while driving. The menu, pause and game over screens use the board buttons or the keyboard.
 
 To skip calibrating (for example at a demo with the board mounted), paste the numbers the board
 prints after a calibration into `SAVED_CALIBRATION`, set `USE_SAVED_CALIBRATION` to 1, and untick

@@ -3,16 +3,18 @@
 // speed and the difficulty. It also draws everything on screen: the start
 // menu, the score panel and the messages. No Canvas setup needed.
 //
-// MENU CONTROLS (wheel / keyboard / Module 1 buttons):
-//   tilt up   (JUMP, W, Up arrow,   S2)          = move up
-//   tilt down (DUCK, S, Down arrow, S8)          = move down
-//   turn left / right (A / D, arrows, S4 / S6)   = change a value (Level, Difficulty, a Settings switch)
-//   turn right on Play / Settings / How to Play  = open it (so the wheel alone can pick)
-//   turn on the "Back" row of Settings           = back
+// MENU CONTROLS (keyboard / Module 1 buttons). Moving the wheel does NOT
+// work in the menu, on the pause screen or after a crash, only while driving
+// (WheelInput filters that). Buttons arrive as "BTN <word>" from the board.
+//   W, Up arrow, S2 (JUMP)                       = move up
+//   S, Down arrow, S8 (DUCK)                     = move down
+//   A / D, arrows, S4 / S6 (LEFT / RIGHT)        = change a value (Level, Difficulty, a Settings switch)
+//   RIGHT on Play / Settings / How to Play       = open it
+//   RIGHT or LEFT on the "Back" row of Settings  = back
 //   Enter, S5 (SELECT) or S7 (START)             = pick
 //   Esc, Backspace, S1 (BACK) or S9 (END)        = back (on Settings and How to Play)
-//   How to Play page: tilt up / down scrolls when the page does not fit;
-//                     any other button or a turn goes back
+//   How to Play page: up / down scrolls when the page does not fit;
+//                     any other button or key goes back
 //
 // WHEEL CALIBRATION: WheelInput calibrates the wheel once per game launch.
 // This script draws the steps (DrawCalibration) and blocks the menu while
@@ -148,15 +150,15 @@ public class GameManager : MonoBehaviour
     private bool effectsOn = true;
 
     // Footer: the keys as little chips, each with what it does.
-    static readonly string[] footerKeys = { "Tilt up / down", "Turn", "Enter / S5", "Esc / S1" };
+    static readonly string[] footerKeys = { "W S / S2 S8", "A D / S4 S6", "Enter / S5", "Esc / S1" };
     static readonly string[] footerActions = { "move", "change / pick", "pick", "back" };
-    static readonly string[] howToKeys = { "Any button or turn" };
+    static readonly string[] howToKeys = { "Any button or key" };
     static readonly string[] howToActions = { "go back" };
-    static readonly string[] howToScrollKeys = { "Tilt / W S / mouse wheel", "Any other button or turn" };
+    static readonly string[] howToScrollKeys = { "S2 S8 / W S / mouse wheel", "Any other button or key" };
     static readonly string[] howToScrollActions = { "scroll", "go back" };
-    const string ControlsText = "Tilt up / down = move     Turn = change / pick     Enter or S5 = pick     Esc or S1 = back";
-    const string HowToControlsText = "Any button or turn to go back";
-    const string HowToScrollText = "Tilt up / down (W / S, mouse wheel) = scroll     Any other button or turn = back";
+    const string ControlsText = "W / S or S2 / S8 = move     A / D or S4 / S6 = change / pick     Enter or S5 = pick     Esc or S1 = back";
+    const string HowToControlsText = "Any button or key to go back";
+    const string HowToScrollText = "S2 / S8 (W / S, mouse wheel) = scroll     Any other button or key = back";
 
     // How to Play: the 9 Module 1 buttons (S1..S9, left to right, top to bottom).
     static readonly string[] buttonNames = { "BACK", "JUMP", "PAUSE", "LEFT", "SELECT", "RIGHT", "START", "DUCK", "END" };   // same words as the board sends
@@ -539,12 +541,13 @@ public class GameManager : MonoBehaviour
     void HandleGameOverCommand(string c)
     {
         if (Time.unscaledTime - gameOverTime < gameOverInputDelay) return;
-        if (IsSelect(c) || c == "JUMP" || c == "UP") StartGame();          // tilt up = play again
-        else if (IsBack(c) || c == "DUCK" || c == "DOWN") GoToMenu();      // tilt down = menu
+        if (IsSelect(c) || c == "JUMP" || c == "UP") StartGame();          // S2 / S5 / Enter = play again
+        else if (IsBack(c) || c == "DUCK" || c == "DOWN") GoToMenu();      // S1 / S8 / Esc = menu
     }
 
     void StartGame()
     {
+        if (WheelInput.Instance != null) WheelInput.Instance.OnRunStarted();   // wheel re-centers, no surprise moves
         bool restart = CurrentState == State.GameOver;   // from the menu, the scene is already reset
         Score = 0f;
         ApplyDifficultySpeeds();
@@ -818,8 +821,8 @@ public class GameManager : MonoBehaviour
                 "Tilt up (top away from you)  =  jump  (about " + jump + "°)\n" +
                 "Tilt down (top toward you)  =  duck  (about " + duck + "°)\n" +
                 "Bring the wheel back to the middle between moves.\n" +
-                "Menu: tilt = move up / down, turn = change a value, turn right = open. " +
-                "On Settings, go to Back and turn to leave.";
+                "The wheel only works while you are driving. In the menu, after a crash and when paused, " +
+                "use the board buttons or the keyboard.";
             howToKeysText =
                 "A / D  or  Left / Right  =  change lane  (menu: change, open)\n" +
                 "W / S  or  Up / Down  =  jump / duck  (menu: move)\n" +
@@ -1354,9 +1357,9 @@ public class GameManager : MonoBehaviour
 
         // The hints fade in once input is accepted again.
         float hintA = Mathf.Clamp01((Time.unscaledTime - gameOverTime - gameOverInputDelay) / 0.25f);
-        ShadowLabel(new Rect(card.x, y, card.width, lineH), "Tilt UP (or Enter) to play again", hintStyle, new Color(1f, 1f, 1f, Pulse * hintA));
+        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S2 / S5 (or Enter) to play again", hintStyle, new Color(1f, 1f, 1f, Pulse * hintA));
         y += lineH;
-        ShadowLabel(new Rect(card.x, y, card.width, lineH), "Tilt DOWN (or Esc) for the menu", hintStyle, new Color(1f, 1f, 1f, 0.8f * hintA));
+        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S1 / S8 (or Esc) for the menu", hintStyle, new Color(1f, 1f, 1f, 0.8f * hintA));
     }
 
     // ---------------- the start menu ----------------

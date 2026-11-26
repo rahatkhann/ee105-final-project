@@ -55,6 +55,11 @@ public class WheelInput : MonoBehaviour
     public string portName = "COM3";      // Windows: COM3, COM4... Mac: /dev/cu.usbmodemXXXX
     public int baudRate = 115200;         // must match SERIAL_BAUD in the Arduino sketch
     public bool logSerialLines = false;   // print every line from the wheel in the Console
+
+    [Header("Wheel moves")]
+    public bool wheelMotionOnlyInGame = true;   // turning / tilting only works during a run (menu = buttons and keyboard)
+    public float runStartIgnoreSeconds = 0.4f;  // ignore wheel moves for this long when a run starts
+    private float ignoreWheelMotionUntil = 0f;
     public float reconnectSeconds = 1.5f; // while the wheel is not connected, try to open the port this often
 
     [Header("Calibration (once per game launch)")]
@@ -447,8 +452,21 @@ public class WheelInput : MonoBehaviour
             HandleWheelMessage(line.TrimStart('#', ' '));   // messages for humans
             return;
         }
+        // Board buttons arrive as "BTN SELECT", "BTN JUMP"... They work everywhere
+        // (menu and game).
+        if (line.StartsWith("BTN ", StringComparison.Ordinal))
+        {
+            string word = line.Substring(4).Trim();
+            if (IsKnownCommand(word)) Send(word);
+            return;
+        }
+        // Plain words come from moving the wheel (turn / tilt). They only count
+        // while a run is being played, so holding or putting down the wheel can
+        // never move around the menu or start a run by itself.
         if (IsKnownCommand(line))
         {
+            if (wheelMotionOnlyInGame && !IsRunBeingPlayed()) return;
+            if (Time.unscaledTime < ignoreWheelMotionUntil) return;
             Send(line);
         }
         // Anything else (for example debug angle numbers) is ignored.
@@ -730,6 +748,21 @@ public class WheelInput : MonoBehaviour
         }
         if (!connected || IsCalibrating) return;
         BeginAsking();
+    }
+
+    // True while a run is going (not in the menu, paused or after a crash).
+    bool IsRunBeingPlayed()
+    {
+        return GameManager.Instance != null && GameManager.Instance.IsPlaying;
+    }
+
+    // Called by GameManager when a run starts: the board forgets any turn or tilt
+    // that is already held ("r" = re-center), and moves from the first moment
+    // are ignored, so the car does not jump or change lane by itself.
+    public void OnRunStarted()
+    {
+        ignoreWheelMotionUntil = Time.unscaledTime + runStartIgnoreSeconds;
+        SendToWheel("r");
     }
 
     bool IsKnownCommand(string word)

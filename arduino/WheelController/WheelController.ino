@@ -20,6 +20,12 @@
       p        print the current calibration values again
       L,....   load calibration values (paste the "L," line printed earlier)
       x        crash feedback: flash the red LED (the game sends this)
+      r        re-center: ignore a turn/tilt that is already held (the game
+               sends this when a run starts)
+
+  Buttons are sent as "BTN <word>" (for example "BTN SELECT"), so the game can
+  tell them apart from wheel moves. The game uses wheel moves only while you
+  are driving; the menu is buttons and keyboard only.
 
   HOW THE GAME AND THE BOARD AGREE ON CALIBRATION (the "handshake")
     1. The game opens the port and sends "h" right away. Any command
@@ -942,7 +948,10 @@ void finishWindow() {
     Serial.print(" -> ");
     Serial.println(action);
     if (action[0] != 0) {
-      sendEvent(action, 0);                    // MODE_RUNNING here
+      // "BTN " tells the game this came from a button, not from moving the wheel.
+      // (The game only uses wheel moves during a run; buttons work everywhere.)
+      Serial.print("BTN ");
+      Serial.println(action);
     }
   }
 }
@@ -1091,6 +1100,11 @@ void handleCommandLine(char *line) {
     loadCalibrationLine(line);
   } else if (command == 'x' || command == 'X') {
     startCrashFeedback();
+  } else if (command == 'r' || command == 'R') {
+    // Re-center: the game sends this when a run starts. A turn or tilt that is
+    // already held does not count until the wheel comes back to the middle.
+    holdUntilCentered(steerTrigger, steerDeg);
+    holdUntilCentered(tiltTrigger, tiltDeg);
   }
 }
 
