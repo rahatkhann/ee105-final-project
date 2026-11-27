@@ -24,7 +24,7 @@
 //        connects again).
 //     3. "# ===== CALIBRATION DONE ..." or "# ===== CALIBRATION SKIPPED ..."
 //        ends it. A short summary card shows the angles, then the menu.
-//   SKIP: Esc or Backspace on the keyboard (we send "s"), or hold S1 on the board
+//   SKIP: Esc or Backspace on the keyboard (we send "s"), or hold S7 on the board
 //   for about a second.
 //   The board then runs with its last good (or saved) calibration, and the
 //   Module 1 buttons work for everything.
@@ -57,6 +57,7 @@ public class WheelInput : MonoBehaviour
     public bool logSerialLines = false;   // print every line from the wheel in the Console
 
     [Header("Wheel moves")]
+    public bool buttonsOffWhileDrivingWithWheel = true;   // calibrated wheel: board buttons only work in the menus
     public bool wheelMotionOnlyInGame = true;   // turning / tilting only works during a run (menu = buttons and keyboard)
     public float runStartIgnoreSeconds = 0.4f;  // ignore wheel moves for this long when a run starts
     private float ignoreWheelMotionUntil = 0f;
@@ -457,6 +458,11 @@ public class WheelInput : MonoBehaviour
         if (line.StartsWith("BTN ", StringComparison.Ordinal))
         {
             string word = line.Substring(4).Trim();
+            // Driving with the calibrated wheel: the board buttons are off during a
+            // run, so a finger on the touch panel (or a floating pin) can never end
+            // or pause it. They still work in the menus. If the calibration was
+            // skipped, the buttons drive the car.
+            if (buttonsOffWhileDrivingWithWheel && IsRunBeingPlayed() && CalibratedThisLaunch && !WasSkipped) return;
             if (IsKnownCommand(word)) Send(word);
             return;
         }
@@ -661,7 +667,7 @@ public class WheelInput : MonoBehaviour
         {
             WasSkipped = skipped;
             SkipUsedSaved = skipped && usedSaved;
-            SkipWheelWorks = skipped;    // the board skipped by itself (S1 held), so it is answering
+            SkipWheelWorks = skipped;    // the board skipped by itself (S7 held), so it is answering
             Stage = CalibrationStage.Finished;
             FinishedTime = Time.unscaledTime;
         }

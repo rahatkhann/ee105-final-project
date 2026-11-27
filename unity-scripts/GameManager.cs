@@ -11,14 +11,15 @@
 //   A / D, arrows, S4 / S6 (LEFT / RIGHT)        = change a value (Level, Difficulty, a Settings switch)
 //   RIGHT on Play / Settings / How to Play       = open it
 //   RIGHT or LEFT on the "Back" row of Settings  = back
-//   Enter, S5 (SELECT) or S7 (START)             = pick
-//   Esc, Backspace, S1 (BACK) or S9 (END)        = back (on Settings and How to Play)
+//   Enter or S5 (SELECT)                         = pick
+//   Esc, Backspace or holding S7 (BACK)          = back (on Settings and How to Play)
+//   (S1 and S9 are off on the board: a floating pin looks like them.)
 //   How to Play page: up / down scrolls when the page does not fit;
 //                     any other button or key goes back
 //
 // WHEEL CALIBRATION: WheelInput calibrates the wheel once per game launch.
 // This script draws the steps (DrawCalibration) and blocks the menu while
-// they are on screen. Esc / Backspace, or holding S1 on the board, skips it.
+// they are on screen. Esc / Backspace, or holding S7 on the board, skips it.
 //
 // HOW IT IS DRAWN: everything uses OnGUI. Panels get rounded corners from a
 // tiny texture made by code. Every fade and slide is eased in Update with
@@ -150,25 +151,25 @@ public class GameManager : MonoBehaviour
     private bool effectsOn = true;
 
     // Footer: the keys as little chips, each with what it does.
-    static readonly string[] footerKeys = { "W S / S2 S8", "A D / S4 S6", "Enter / S5", "Esc / S1" };
+    static readonly string[] footerKeys = { "W S / S2 S8", "A D / S4 S6", "Enter / S5", "Esc / hold S7" };
     static readonly string[] footerActions = { "move", "change / pick", "pick", "back" };
     static readonly string[] howToKeys = { "Any button or key" };
     static readonly string[] howToActions = { "go back" };
     static readonly string[] howToScrollKeys = { "S2 S8 / W S / mouse wheel", "Any other button or key" };
     static readonly string[] howToScrollActions = { "scroll", "go back" };
-    const string ControlsText = "W / S or S2 / S8 = move     A / D or S4 / S6 = change / pick     Enter or S5 = pick     Esc or S1 = back";
+    const string ControlsText = "W / S or S2 / S8 = move     A / D or S4 / S6 = change / pick     Enter or S5 = pick     Esc or hold S7 = back";
     const string HowToControlsText = "Any button or key to go back";
     const string HowToScrollText = "S2 / S8 (W / S, mouse wheel) = scroll     Any other button or key = back";
 
     // How to Play: the 9 Module 1 buttons (S1..S9, left to right, top to bottom).
-    static readonly string[] buttonNames = { "BACK", "JUMP", "PAUSE", "LEFT", "SELECT", "RIGHT", "START", "DUCK", "END" };   // same words as the board sends
+    static readonly string[] buttonNames = { "OFF", "JUMP", "PAUSE", "LEFT", "SELECT", "RIGHT", "BACK", "DUCK", "OFF" };   // same words as the board sends
     static readonly string[] buttonChips = { "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9" };
     static readonly string[] stepNumbers = { "1", "2", "3", "4", "5" };
     static readonly string[] stepLabels = { "", "Step 1 of 5", "Step 2 of 5", "Step 3 of 5", "Step 4 of 5", "Step 5 of 5" };
     static readonly string[] waitingDots = { "Waiting for the wheel to answer.", "Waiting for the wheel to answer..", "Waiting for the wheel to answer..." };
     static readonly string[] noAnswerDots = { "Is WheelController.ino uploaded to the board?", "Is WheelController.ino uploaded to the board? .", "Is WheelController.ino uploaded to the board? .." };
-    static readonly string[] buttonMenu = { "back", "move up", "-", "change", "pick", "change / open", "pick", "move down", "back" };
-    static readonly string[] buttonGame = { "end the run", "jump", "pause / go on", "lane left", "go on / play again", "lane right", "go on / play again", "duck", "end the run" };
+    static readonly string[] buttonMenu = { "not used", "move up", "-", "change", "pick", "change / open", "back (hold)", "move down", "not used" };
+    static readonly string[] buttonGame = { "not used", "jump", "pause / go on (hold)", "lane left", "go on / play again", "lane right", "end the run (hold)", "duck", "not used" };
     private float howToScroll, howToScrollTarget;   // pixels scrolled on the How to Play page
     private float howToMaxScroll;                    // 0 = the page fits, no scrolling
     private float howToScrollStep = 60f;
@@ -542,7 +543,7 @@ public class GameManager : MonoBehaviour
     {
         if (Time.unscaledTime - gameOverTime < gameOverInputDelay) return;
         if (IsSelect(c) || c == "JUMP" || c == "UP") StartGame();          // S2 / S5 / Enter = play again
-        else if (IsBack(c) || c == "DUCK" || c == "DOWN") GoToMenu();      // S1 / S8 / Esc = menu
+        else if (IsBack(c) || c == "DUCK" || c == "DOWN") GoToMenu();      // S8 / hold S7 / Esc = menu
     }
 
     void StartGame()
@@ -813,9 +814,11 @@ public class GameManager : MonoBehaviour
 
             // How to Play page (the button grid is drawn separately, see DrawButtonGrid).
             howToAfterGridText =
-                "After a crash:  S2, S5 or S7 = play again,  S1, S8 or S9 = menu.\n" +
-                "While paused:  S3, S5 or S7 = go on,  S1 or S9 = menu.\n" +
-                "While the wheel calibrates:  hold S1 to skip.";
+                "After a crash:  S2 or S5 = play again,  S8 or hold S7 = menu.\n" +
+                "While paused:  S5 or hold S3 = go on,  hold S7 = menu.\n" +
+                "While the wheel calibrates:  hold S7 to skip.\n" +
+                "If you calibrated the wheel, the board buttons only work in the menus. " +
+                "If you skipped it, the buttons drive the car.";
             howToWheelText =
                 "Turn left / right  =  change lane  (about " + lane + "°)\n" +
                 "Tilt up (top away from you)  =  jump  (about " + jump + "°)\n" +
@@ -837,7 +840,7 @@ public class GameManager : MonoBehaviour
             howToCalText =
                 "The wheel is calibrated once per game launch, when it first connects (follow the steps on screen). " +
                 "Restarting or going back to the menu does not calibrate again.\n" +
-                "Do not want to use the wheel? Press <b>Esc</b> (or hold <b>S1</b> on the board for a second) during the calibration " +
+                "Do not want to use the wheel? Press <b>Esc</b> (or hold <b>S7</b> on the board for a second) during the calibration " +
                 "to skip it, then play with the Module 1 buttons or the keyboard.";
             calDoneText =
                 "Turn about " + lane + "° to change lanes\n" +
@@ -1135,7 +1138,7 @@ public class GameManager : MonoBehaviour
 
         // How to skip, always at the bottom of the card.
         PlainLabel(new Rect(card.x, card.yMax - pad - smallStyle.fontSize * 1.4f, card.width, smallStyle.fontSize * 1.5f),
-                   "Esc or Backspace (or hold S1 on the board) = skip, and play with the buttons", smallStyle, new Color(1f, 1f, 1f, 0.6f));
+                   "Esc or Backspace (or hold S7 on the board) = skip, and play with the buttons", smallStyle, new Color(1f, 1f, 1f, 0.6f));
     }
 
     // The 5 poses as rounded boxes joined by a line. Returns the y under the row.
@@ -1359,7 +1362,7 @@ public class GameManager : MonoBehaviour
         float hintA = Mathf.Clamp01((Time.unscaledTime - gameOverTime - gameOverInputDelay) / 0.25f);
         ShadowLabel(new Rect(card.x, y, card.width, lineH), "S2 / S5 (or Enter) to play again", hintStyle, new Color(1f, 1f, 1f, Pulse * hintA));
         y += lineH;
-        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S1 / S8 (or Esc) for the menu", hintStyle, new Color(1f, 1f, 1f, 0.8f * hintA));
+        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S8 / hold S7 (or Esc) for the menu", hintStyle, new Color(1f, 1f, 1f, 0.8f * hintA));
     }
 
     // ---------------- the start menu ----------------

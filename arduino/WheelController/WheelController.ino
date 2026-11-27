@@ -32,7 +32,7 @@
        stops the board from starting a calibration by itself.
     2. The game sends "c" once per game launch. The board calibrates and
        prints the steps ("# Step 1 of 5: ...") that the game shows.
-    3. To skip, the game sends "s" (or you hold S1 on the board for about
+    3. To skip, the game sends "s" (or you hold S7 on the board for about
        a second while it calibrates). The board prints "# ===== CALIBRATION SKIPPED ... ====="
        and runs with the last good (or saved) calibration.
     4. If nobody sends anything within AUTO_CALIBRATE_DELAY_MS after the
@@ -107,7 +107,7 @@ const unsigned long AUTO_CALIBRATE_DELAY_MS = 4000;
 // The Module 1 button that skips the calibration while it is running. It must
 // be HELD for CAL_SKIP_HOLD_WINDOWS x 20 ms, so a finger that brushes the touch
 // panel while you hold the board like a wheel does not skip by accident.
-const int CAL_SKIP_BUTTON = 1;                 // S1 (BACK)
+const int CAL_SKIP_BUTTON = 7;                 // S7 (BACK)
 const int CAL_SKIP_HOLD_WINDOWS = 40;          // 40 x 20 ms = 0.8 s
 
 // ---- Debug printing ----
@@ -843,22 +843,34 @@ void detectEvents() {
 //  (the game ignores '#' lines).
 //
 //  Default layout (if the panel is numbered left to right, top to bottom):
-//      S1 BACK     S2 UP/JUMP    S3 PAUSE
+//      S1 (off)    S2 UP/JUMP    S3 PAUSE (hold)
 //      S4 LEFT     S5 SELECT     S6 RIGHT
-//      S7 START    S8 DOWN/DUCK  S9 END
+//      S7 BACK (hold)  S8 DOWN/DUCK  S9 (off)
 //  JUMP/DUCK move up/down in the game menu and jump/duck while playing.
-//  START picks in the menu (like Enter) and starts a new run after a crash.
-//  While the board is calibrating, the buttons send nothing. Holding S1
+//
+//  WHY S1 AND S9 ARE OFF: with no button pressed, A0 is floating. When the
+//  board is moved, a floating pin often drifts to 0 V or 3.3 V and stays
+//  there, and those are exactly the voltages of S9 and S1. That made "END"
+//  and "BACK" fire by themselves. The middle buttons sit at in-between
+//  voltages that a floating pin does not hold for long.
+//  WHY BACK AND PAUSE ARE HELD: they end or stop a run, so they must be held
+//  for HOLD_WINDOWS (0.4 s). A short blip can never end or pause a run.
+//
+//  While the board is calibrating, the buttons send nothing. Holding S7
 //  (CAL_SKIP_BUTTON) for about a second skips the calibration (skipCalibration()).
 //  The game calibrates once when it starts, so there is no "calibrate" button.
 // =====================================================================
 #define USE_BUTTONS 1
 
 const char *BUTTON_ACTION[9] = {
-  "BACK",  "JUMP",  "PAUSE",     // S1 S2 S3
+  "",      "JUMP",  "PAUSE",     // S1 (off) S2 S3
   "LEFT",  "SELECT", "RIGHT",    // S4 S5 S6
-  "START", "DUCK",  "END"        // S7 S8 S9
+  "BACK",  "DUCK",  ""           // S7 S8 S9 (off)
 };
+// A real press sits right on its node voltage. Readings further than this
+// from every node are "no button" (a floating A0 passing through).
+const int NODE_TOLERANCE = 12;                  // about 40 mV
+const int HOLD_WINDOWS = 20;                    // BACK and PAUSE: held 20 x 20 ms = 0.4 s
 
 // Node voltages as 10-bit codes, sorted low to high (from ee105_board.ino).
 const int  BUTTON_CODE[9] = {   0,  249,  368,  420,  512,  604,  656,  775, 1023 };
@@ -868,10 +880,10 @@ const int BUTTON_PIN = A0;
 const int SELECTOR_PIN = A7;
 const float SELECTOR_MODULE1_MIN_V = 1.4f;     // Module 1 measured 1.8 to 1.9 V; varies by board
 const float SELECTOR_MODULE1_MAX_V = 2.4f;
-const int STEADY_COUNTS = 26;                   // max spread of a held button in one window (about 85 mV)
+const int STEADY_COUNTS = 14;                   // max spread of a held button in one window (about 45 mV)
 const unsigned long BUTTON_SAMPLE_US = 2000;    // one reading every 2 ms
 const int SAMPLES_PER_WINDOW = 10;              // 10 x 2 ms = 20 ms (longer than one 60 Hz period)
-const int WINDOWS_TO_PRESS = 2;                 // same button in 2 windows in a row = pressed (debounce)
+const int WINDOWS_TO_PRESS = 4;                 // same button in 4 windows in a row (80 ms) = pressed
 const int WINDOWS_TO_RELEASE = 3;               // no button in 3 windows in a row = released
 
 // Window state (no delay(): the IMU keeps running while we read buttons).
@@ -880,14 +892,32 @@ int windowCount = 0, windowMin = 1023, windowMax = 0;
 long windowSum = 0;
 int candidateButton = 0, candidateWindows = 0;   // 0 = none, 1..9 = S number
 int heldButton = 0;                              // button already sent, waiting for release
+bool holdActionSent = false;                     // BACK / PAUSE: already sent for this hold
 bool selectorOnModule1 = false;
 unsigned long lastSelectorCheckMs = 0;
 
-// Which S button a steady reading belongs to: nearest node voltage.
+// Which S button a steady reading belongs to: the nearest node voltage, but
+// only if the reading is really close to it. Otherwise 0 (no button).
+// Buttons with no action (S1, S9) also count as "no button".
 int buttonFromCode(float code) {
   int k = 0;
   while (k < 8 && code > (BUTTON_CODE[k] + BUTTON_CODE[k + 1]) / 2.0f) k++;
-  return BUTTON_NUM[k];
+  if (fabsf(code - BUTTON_CODE[k]) > NODE_TOLERANCE) return 0;
+  int s = BUTTON_NUM[k];
+  if (BUTTON_ACTION[s - 1][0] == 0) return 0;
+  return s;
+}
+
+bool needsHold(const char *action) {
+  return strcmp(action, "BACK") == 0 || strcmp(action, "PAUSE") == 0;
+}
+
+void sendButton(const char *action) {
+  // "BTN " tells the game this came from a button, not from moving the wheel.
+  Serial.print("# button -> ");
+  Serial.println(action);
+  Serial.print("BTN ");
+  Serial.println(action);
 }
 
 void checkSelector() {
@@ -926,33 +956,40 @@ void finishWindow() {
   // Calibrating, and the skip button has been held long enough: skip (once per hold).
   if (mode == MODE_CALIBRATING && heldButton == CAL_SKIP_BUTTON &&
       candidateButton == CAL_SKIP_BUTTON && candidateWindows == CAL_SKIP_HOLD_WINDOWS) {
-    Serial.println("# button S1 held -> skip calibration");
+    Serial.println("# button S7 held -> skip calibration");
     skipCalibration();                       // the button stays "held", so no BACK is sent after
     return;
   }
   // Pressed: the same button for a few windows, and nothing held right now.
   if (heldButton == 0 && candidateButton != 0 && candidateWindows >= WINDOWS_TO_PRESS) {
     heldButton = candidateButton;
+    holdActionSent = false;
     const char *action = BUTTON_ACTION[heldButton - 1];
     Serial.print("# button S");
     Serial.print(heldButton);
     if (mode == MODE_CALIBRATING) {
-      // While calibrating the buttons send nothing. Holding S1 skips (see above).
+      // While calibrating the buttons send nothing. Holding S7 skips (see above).
       if (heldButton == CAL_SKIP_BUTTON) {
         Serial.println(" (keep holding to skip the calibration)");
       } else {
         Serial.println(" (ignored while calibrating)");
       }
+      holdActionSent = true;                   // nothing more for this press
       return;
     }
-    Serial.print(" -> ");
-    Serial.println(action);
-    if (action[0] != 0) {
-      // "BTN " tells the game this came from a button, not from moving the wheel.
-      // (The game only uses wheel moves during a run; buttons work everywhere.)
-      Serial.print("BTN ");
-      Serial.println(action);
+    if (needsHold(action)) {
+      Serial.println(" (hold to send it)");    // sent below once it is held long enough
+    } else {
+      Serial.println("");
+      sendButton(action);
+      holdActionSent = true;
     }
+  }
+  // BACK / PAUSE: still held after HOLD_WINDOWS -> send it once.
+  if (heldButton != 0 && !holdActionSent && mode == MODE_RUNNING &&
+      candidateButton == heldButton && candidateWindows >= HOLD_WINDOWS) {
+    sendButton(BUTTON_ACTION[heldButton - 1]);
+    holdActionSent = true;
   }
 }
 

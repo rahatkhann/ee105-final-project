@@ -14,7 +14,7 @@ EE 105 final project: demo board steering wheel controller for a Unity lane runn
 3. In Unity, on the **WheelInput** object: tick **Use Serial** and set **Port Name** (ours is COM4).
 4. Press Play. The wheel calibrates **once, when the game starts** (the steps show on the game
    screen; hold each pose still until it says "captured"). To skip it and play with the buttons,
-   press Esc/Backspace or hold **S1** for about a second.
+   press Esc/Backspace or hold **S7** for about a second.
 5. The menu opens when calibration is done. The game's reminder angles update from the calibration.
 
 | Wheel | Keyboard | In the game |
@@ -36,9 +36,13 @@ Put selector S10 on **Module 1** (J7/J8 caps on the Module 1 end). Turning and t
 
 | | | |
 | --- | --- | --- |
-| S1 Back | S2 Up / Jump | S3 Pause |
+| S1 (off) | S2 Up / Jump | S3 Pause (hold) |
 | S4 Left | S5 Select | S6 Right |
-| S7 Start | S8 Down / Duck | S9 End |
+| S7 Back (hold) | S8 Down / Duck | S9 (off) |
+
+S1 and S9 are off: with no button pressed A0 floats, and a moving board makes it drift to 0 V or 3.3 V,
+which are S9's and S1's voltages. Back and Pause must be held for 0.4 s. If you calibrated the wheel,
+the board buttons only work in the menus; if you skipped calibration (hold S7), they drive the car.
 
 Each press prints `# button S5 -> SELECT` in the Serial Monitor. Change `BUTTON_ACTION` in
 `WheelController.ino` to swap them.
