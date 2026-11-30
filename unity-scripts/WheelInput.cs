@@ -24,7 +24,7 @@
 //        connects again).
 //     3. "# ===== CALIBRATION DONE ..." or "# ===== CALIBRATION SKIPPED ..."
 //        ends it. A short summary card shows the angles, then the menu.
-//   SKIP: Esc or Backspace on the keyboard (we send "s"), or hold S7 on the board
+//   SKIP: Esc or Backspace on the keyboard (we send "s"), or hold S3 on the board
 //   for about a second.
 //   The board then runs with its last good (or saved) calibration, and the
 //   Module 1 buttons work for everything.
@@ -667,7 +667,7 @@ public class WheelInput : MonoBehaviour
         {
             WasSkipped = skipped;
             SkipUsedSaved = skipped && usedSaved;
-            SkipWheelWorks = skipped;    // the board skipped by itself (S7 held), so it is answering
+            SkipWheelWorks = skipped;    // the board skipped by itself (S3 held), so it is answering
             Stage = CalibrationStage.Finished;
             FinishedTime = Time.unscaledTime;
         }

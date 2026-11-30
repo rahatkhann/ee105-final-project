@@ -32,7 +32,7 @@
        stops the board from starting a calibration by itself.
     2. The game sends "c" once per game launch. The board calibrates and
        prints the steps ("# Step 1 of 5: ...") that the game shows.
-    3. To skip, the game sends "s" (or you hold S7 on the board for about
+    3. To skip, the game sends "s" (or you hold S3 on the board for about
        a second while it calibrates). The board prints "# ===== CALIBRATION SKIPPED ... ====="
        and runs with the last good (or saved) calibration.
     4. If nobody sends anything within AUTO_CALIBRATE_DELAY_MS after the
@@ -107,7 +107,7 @@ const unsigned long AUTO_CALIBRATE_DELAY_MS = 4000;
 // The Module 1 button that skips the calibration while it is running. It must
 // be HELD for CAL_SKIP_HOLD_WINDOWS x 20 ms, so a finger that brushes the touch
 // panel while you hold the board like a wheel does not skip by accident.
-const int CAL_SKIP_BUTTON = 7;                 // S7 (BACK)
+const int CAL_SKIP_BUTTON = 3;                 // S3 (BACK, bottom left)
 const int CAL_SKIP_HOLD_WINDOWS = 40;          // 40 x 20 ms = 0.8 s
 
 // ---- Debug printing ----
@@ -171,6 +171,8 @@ enum Pose { POSE_NEUTRAL, POSE_LEFT, POSE_RIGHT, POSE_UP, POSE_DOWN, POSE_COUNT 
 // =====================================================================
 // Measured on our demo board (Nov 22, 2026). Recalibrate (type c) if the
 // board is mounted differently, for example inside the 3D printed wheel.
+// (The two tilt values were swapped on Nov 29 when JUMP changed to "top toward
+// you" and DUCK to "top away"; the gyro sign stays the same.)
 const Calibration SAVED_CALIBRATION = {
   { 0.2448f, 0.6810f, 1.7294f },     // gyroBias
   { 0.0293f, 0.0379f, -0.9989f },    // axisWheel
@@ -178,8 +180,8 @@ const Calibration SAVED_CALIBRATION = {
   -90.9126f,                         // steerLeftDeg
   93.2326f,                          // steerRightDeg
   -0.0000f,                          // tiltNeutralDeg
-  40.9819f,                          // tiltUpDeg
-  -83.7232f,                         // tiltDownDeg
+  -83.7232f,                         // tiltUpDeg   (JUMP = top toward you)
+  40.9819f,                          // tiltDownDeg (DUCK = top away from you)
   1.0000f,                           // steerGyroSign
   -1.0000f                           // tiltGyroSign
 };
@@ -307,8 +309,9 @@ float rawTiltFromAccel(Vec3 accel) {
   return toDegrees(asinf(ratio));
 }
 
-// Tilt as the game uses it: 0 in NEUTRAL, positive = top of wheel away
-// from the player (JUMP), negative = toward the player (DUCK).
+// Tilt as the game uses it: 0 in NEUTRAL, positive = the JUMP direction,
+// negative = the DUCK direction. Which way is which comes from the
+// calibration poses: JUMP = top toward the player, DUCK = top away.
 float tiltFromAccel(Vec3 accel) {
   return tiltDirection * (rawTiltFromAccel(accel) - cal.tiltNeutralDeg);
 }
@@ -457,8 +460,8 @@ const char *posePrompt(Pose pose) {
     case POSE_NEUTRAL: return "Hold the wheel in the NEUTRAL position (centered, as you play)";
     case POSE_LEFT:    return "Turn the wheel LEFT as far as you would in the game, and hold";
     case POSE_RIGHT:   return "Turn the wheel RIGHT as far as you would in the game, and hold";
-    case POSE_UP:      return "Center the wheel, then tilt the TOP AWAY from you (jump), and hold";
-    case POSE_DOWN:    return "Now tilt the TOP TOWARD you (duck), and hold";
+    case POSE_UP:      return "Center the wheel, then tilt the TOP TOWARD you (jump), and hold";
+    case POSE_DOWN:    return "Now tilt the TOP AWAY from you (duck), and hold";
     default:           return "";
   }
 }
@@ -503,7 +506,7 @@ void calibrationFailed(const char *reason) {
 
 // Stop calibrating (or skip it before it starts) and run with the last good
 // calibration. If there is none since power-up, use SAVED_CALIBRATION.
-// Called by the 's' command and by holding the S1 button during a calibration.
+// Called by the 's' command and by holding the S3 button during a calibration.
 // The game reads the "CALIBRATION SKIPPED" line as "calibration finished".
 void skipCalibration() {
   autoCalibratePending = false;
@@ -842,10 +845,11 @@ void detectEvents() {
 //  prints "# button S5 -> SELECT" so you can check which one is which
 //  (the game ignores '#' lines).
 //
-//  Default layout (if the panel is numbered left to right, top to bottom):
-//      S1 (off)    S2 UP/JUMP    S3 PAUSE (hold)
-//      S4 LEFT     S5 SELECT     S6 RIGHT
-//      S7 BACK (hold)  S8 DOWN/DUCK  S9 (off)
+//  Layout with the board held upright. The panel is numbered DOWN THE
+//  COLUMNS (top row is S1 S4 S7), so the arrows are:
+//      S1 (off)         S4 UP/JUMP     S7 PAUSE (hold)
+//      S2 LEFT          S5 SELECT      S8 RIGHT
+//      S3 BACK (hold)   S6 DOWN/DUCK   S9 (off)
 //  JUMP/DUCK move up/down in the game menu and jump/duck while playing.
 //
 //  WHY S1 AND S9 ARE OFF: with no button pressed, A0 is floating. When the
@@ -856,16 +860,16 @@ void detectEvents() {
 //  WHY BACK AND PAUSE ARE HELD: they end or stop a run, so they must be held
 //  for HOLD_WINDOWS (0.4 s). A short blip can never end or pause a run.
 //
-//  While the board is calibrating, the buttons send nothing. Holding S7
+//  While the board is calibrating, the buttons send nothing. Holding S3
 //  (CAL_SKIP_BUTTON) for about a second skips the calibration (skipCalibration()).
 //  The game calibrates once when it starts, so there is no "calibrate" button.
 // =====================================================================
 #define USE_BUTTONS 1
 
-const char *BUTTON_ACTION[9] = {
-  "",      "JUMP",  "PAUSE",     // S1 (off) S2 S3
-  "LEFT",  "SELECT", "RIGHT",    // S4 S5 S6
-  "BACK",  "DUCK",  ""           // S7 S8 S9 (off)
+const char *BUTTON_ACTION[9] = {     // by S number (S1 first)
+  "",      "LEFT",   "BACK",     // S1 (off) S2 S3    = left column
+  "JUMP",  "SELECT", "DUCK",     // S4 S5 S6          = middle column
+  "PAUSE", "RIGHT",  ""          // S7 S8 S9 (off)    = right column
 };
 // A real press sits right on its node voltage. Readings further than this
 // from every node are "no button" (a floating A0 passing through).
@@ -927,7 +931,7 @@ void checkSelector() {
   float volts = analogRead(SELECTOR_PIN) * (3.3f / 1023.0f);
   bool onModule1 = volts > SELECTOR_MODULE1_MIN_V && volts < SELECTOR_MODULE1_MAX_V;
   // Reading another pin can leave the next A0 reading a little off, which would
-  // spoil this 20 ms window (and restart the S1 hold-to-skip count). So read A0
+  // spoil this 20 ms window (and restart the S3 hold-to-skip count). So read A0
   // once and throw it away, and start a fresh window. A dropped window does not
   // count as "pressed" or "released".
   analogRead(BUTTON_PIN);
@@ -956,7 +960,7 @@ void finishWindow() {
   // Calibrating, and the skip button has been held long enough: skip (once per hold).
   if (mode == MODE_CALIBRATING && heldButton == CAL_SKIP_BUTTON &&
       candidateButton == CAL_SKIP_BUTTON && candidateWindows == CAL_SKIP_HOLD_WINDOWS) {
-    Serial.println("# button S7 held -> skip calibration");
+    Serial.println("# button S3 held -> skip calibration");
     skipCalibration();                       // the button stays "held", so no BACK is sent after
     return;
   }
@@ -968,7 +972,7 @@ void finishWindow() {
     Serial.print("# button S");
     Serial.print(heldButton);
     if (mode == MODE_CALIBRATING) {
-      // While calibrating the buttons send nothing. Holding S7 skips (see above).
+      // While calibrating the buttons send nothing. Holding S3 skips (see above).
       if (heldButton == CAL_SKIP_BUTTON) {
         Serial.println(" (keep holding to skip the calibration)");
       } else {

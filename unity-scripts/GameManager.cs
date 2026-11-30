@@ -6,20 +6,20 @@
 // MENU CONTROLS (keyboard / Module 1 buttons). Moving the wheel does NOT
 // work in the menu, on the pause screen or after a crash, only while driving
 // (WheelInput filters that). Buttons arrive as "BTN <word>" from the board.
-//   W, Up arrow, S2 (JUMP)                       = move up
-//   S, Down arrow, S8 (DUCK)                     = move down
-//   A / D, arrows, S4 / S6 (LEFT / RIGHT)        = change a value (Level, Difficulty, a Settings switch)
+//   W, Up arrow, S4 (JUMP)                       = move up
+//   S, Down arrow, S6 (DUCK)                     = move down
+//   A / D, arrows, S2 / S8 (LEFT / RIGHT)        = change a value (Level, Difficulty, a Settings switch)
 //   RIGHT on Play / Settings / How to Play       = open it
 //   RIGHT or LEFT on the "Back" row of Settings  = back
 //   Enter or S5 (SELECT)                         = pick
-//   Esc, Backspace or holding S7 (BACK)          = back (on Settings and How to Play)
+//   Esc, Backspace or holding S3 (BACK)          = back (on Settings and How to Play)
 //   (S1 and S9 are off on the board: a floating pin looks like them.)
 //   How to Play page: up / down scrolls when the page does not fit;
 //                     any other button or key goes back
 //
 // WHEEL CALIBRATION: WheelInput calibrates the wheel once per game launch.
 // This script draws the steps (DrawCalibration) and blocks the menu while
-// they are on screen. Esc / Backspace, or holding S7 on the board, skips it.
+// they are on screen. Esc / Backspace, or holding S3 on the board, skips it.
 //
 // HOW IT IS DRAWN: everything uses OnGUI. Panels get rounded corners from a
 // tiny texture made by code. Every fade and slide is eased in Update with
@@ -55,8 +55,8 @@ public class GameManager : MonoBehaviour
 
     [Header("Wheel reminder (from the current calibration, 0.55 x each pose)")]
     public float laneTurnDegrees = 50f;   // turn this far to change lanes
-    public float jumpTiltDegrees = 23f;   // tilt up this far to jump
-    public float duckTiltDegrees = 46f;   // tilt down this far to duck
+    public float jumpTiltDegrees = 23f;   // tilt toward you this far to jump
+    public float duckTiltDegrees = 46f;   // tilt away from you this far to duck
     public float reminderSeconds = 4f;    // how long the reminder stays at the start of a run
 
     [Header("Menu")]
@@ -151,19 +151,20 @@ public class GameManager : MonoBehaviour
     private bool effectsOn = true;
 
     // Footer: the keys as little chips, each with what it does.
-    static readonly string[] footerKeys = { "W S / S2 S8", "A D / S4 S6", "Enter / S5", "Esc / hold S7" };
+    static readonly string[] footerKeys = { "W S / S4 S6", "A D / S2 S8", "Enter / S5", "Esc / hold S3" };
     static readonly string[] footerActions = { "move", "change / pick", "pick", "back" };
     static readonly string[] howToKeys = { "Any button or key" };
     static readonly string[] howToActions = { "go back" };
-    static readonly string[] howToScrollKeys = { "S2 S8 / W S / mouse wheel", "Any other button or key" };
+    static readonly string[] howToScrollKeys = { "S4 S6 / W S / mouse wheel", "Any other button or key" };
     static readonly string[] howToScrollActions = { "scroll", "go back" };
-    const string ControlsText = "W / S or S2 / S8 = move     A / D or S4 / S6 = change / pick     Enter or S5 = pick     Esc or hold S7 = back";
+    const string ControlsText = "W / S or S4 / S6 = move     A / D or S2 / S8 = change / pick     Enter or S5 = pick     Esc or hold S3 = back";
     const string HowToControlsText = "Any button or key to go back";
-    const string HowToScrollText = "S2 / S8 (W / S, mouse wheel) = scroll     Any other button or key = back";
+    const string HowToScrollText = "S4 / S6 (W / S, mouse wheel) = scroll     Any other button or key = back";
 
-    // How to Play: the 9 Module 1 buttons (S1..S9, left to right, top to bottom).
+    // How to Play: the 9 Module 1 buttons in the order they sit on the board held upright
+    // (left to right, top to bottom). The panel is numbered down the columns: S1 S4 S7 / S2 S5 S8 / S3 S6 S9.
     static readonly string[] buttonNames = { "OFF", "JUMP", "PAUSE", "LEFT", "SELECT", "RIGHT", "BACK", "DUCK", "OFF" };   // same words as the board sends
-    static readonly string[] buttonChips = { "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9" };
+    static readonly string[] buttonChips = { "S1", "S4", "S7", "S2", "S5", "S8", "S3", "S6", "S9" };   // the panel is numbered down the columns
     static readonly string[] stepNumbers = { "1", "2", "3", "4", "5" };
     static readonly string[] stepLabels = { "", "Step 1 of 5", "Step 2 of 5", "Step 3 of 5", "Step 4 of 5", "Step 5 of 5" };
     static readonly string[] waitingDots = { "Waiting for the wheel to answer.", "Waiting for the wheel to answer..", "Waiting for the wheel to answer..." };
@@ -542,8 +543,8 @@ public class GameManager : MonoBehaviour
     void HandleGameOverCommand(string c)
     {
         if (Time.unscaledTime - gameOverTime < gameOverInputDelay) return;
-        if (IsSelect(c) || c == "JUMP" || c == "UP") StartGame();          // S2 / S5 / Enter = play again
-        else if (IsBack(c) || c == "DUCK" || c == "DOWN") GoToMenu();      // S8 / hold S7 / Esc = menu
+        if (IsSelect(c) || c == "JUMP" || c == "UP") StartGame();          // S4 / S5 / Enter = play again
+        else if (IsBack(c) || c == "DUCK" || c == "DOWN") GoToMenu();      // S6 / hold S3 / Esc = menu
     }
 
     void StartGame()
@@ -810,19 +811,19 @@ public class GameManager : MonoBehaviour
         {
             remLane = lane; remJump = jump; remDuck = duck;
             reminderText = "Move the wheel as far as you did in calibration:  turn ~" + lane +
-                           "° to change lanes,  tilt up ~" + jump + "° to jump,  tilt down ~" + duck + "° to duck";
+                           "° to change lanes,  tilt toward you ~" + jump + "° to jump,  tilt away ~" + duck + "° to duck";
 
             // How to Play page (the button grid is drawn separately, see DrawButtonGrid).
             howToAfterGridText =
-                "After a crash:  S2 or S5 = play again,  S8 or hold S7 = menu.\n" +
-                "While paused:  S5 or hold S3 = go on,  hold S7 = menu.\n" +
-                "While the wheel calibrates:  hold S7 to skip.\n" +
+                "After a crash:  S4 or S5 = play again,  S6 or hold S3 = menu.\n" +
+                "While paused:  S5 or hold S7 = go on,  hold S3 = menu.\n" +
+                "While the wheel calibrates:  hold S3 to skip.\n" +
                 "If you calibrated the wheel, the board buttons only work in the menus. " +
                 "If you skipped it, the buttons drive the car.";
             howToWheelText =
                 "Turn left / right  =  change lane  (about " + lane + "°)\n" +
-                "Tilt up (top away from you)  =  jump  (about " + jump + "°)\n" +
-                "Tilt down (top toward you)  =  duck  (about " + duck + "°)\n" +
+                "Tilt toward you (top toward you)  =  jump  (about " + jump + "°)\n" +
+                "Tilt away (top away from you)  =  duck  (about " + duck + "°)\n" +
                 "Bring the wheel back to the middle between moves.\n" +
                 "The wheel only works while you are driving. In the menu, after a crash and when paused, " +
                 "use the board buttons or the keyboard.";
@@ -840,17 +841,17 @@ public class GameManager : MonoBehaviour
             howToCalText =
                 "The wheel is calibrated once per game launch, when it first connects (follow the steps on screen). " +
                 "Restarting or going back to the menu does not calibrate again.\n" +
-                "Do not want to use the wheel? Press <b>Esc</b> (or hold <b>S7</b> on the board for a second) during the calibration " +
+                "Do not want to use the wheel? Press <b>Esc</b> (or hold <b>S3</b> on the board for a second) during the calibration " +
                 "to skip it, then play with the Module 1 buttons or the keyboard.";
             calDoneText =
                 "Turn about " + lane + "° to change lanes\n" +
-                "Tilt up about " + jump + "° to jump\n" +
-                "Tilt down about " + duck + "° to duck";
+                "Tilt toward you about " + jump + "° to jump\n" +
+                "Tilt away about " + duck + "° to duck";
             calSkipText =
                 "Play with the Module 1 buttons (turn the selector to Module 1):\n" +
-                "S4 / S6 = change lane,  S2 = jump,  S8 = duck,  S3 = pause,  S5 = pick";
+                "S2 / S8 = change lane,  S4 = jump,  S6 = duck,  S7 = pause,  S5 = pick";
             calSkipWheelText = calSkipText + "\n" +
-                "The wheel still works too: turn about " + lane + "°, tilt up " + jump + "°, tilt down " + duck + "°.";
+                "The wheel still works too: turn about " + lane + "°, tilt toward you " + jump + "°, tilt away " + duck + "°.";
             howToTextVersion++;                       // the How to Play page is measured again
         }
 
@@ -1138,7 +1139,7 @@ public class GameManager : MonoBehaviour
 
         // How to skip, always at the bottom of the card.
         PlainLabel(new Rect(card.x, card.yMax - pad - smallStyle.fontSize * 1.4f, card.width, smallStyle.fontSize * 1.5f),
-                   "Esc or Backspace (or hold S7 on the board) = skip, and play with the buttons", smallStyle, new Color(1f, 1f, 1f, 0.6f));
+                   "Esc or Backspace (or hold S3 on the board) = skip, and play with the buttons", smallStyle, new Color(1f, 1f, 1f, 0.6f));
     }
 
     // The 5 poses as rounded boxes joined by a line. Returns the y under the row.
@@ -1360,9 +1361,9 @@ public class GameManager : MonoBehaviour
 
         // The hints fade in once input is accepted again.
         float hintA = Mathf.Clamp01((Time.unscaledTime - gameOverTime - gameOverInputDelay) / 0.25f);
-        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S2 / S5 (or Enter) to play again", hintStyle, new Color(1f, 1f, 1f, Pulse * hintA));
+        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S4 / S5 (or Enter) to play again", hintStyle, new Color(1f, 1f, 1f, Pulse * hintA));
         y += lineH;
-        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S8 / hold S7 (or Esc) for the menu", hintStyle, new Color(1f, 1f, 1f, 0.8f * hintA));
+        ShadowLabel(new Rect(card.x, y, card.width, lineH), "S6 / hold S3 (or Esc) for the menu", hintStyle, new Color(1f, 1f, 1f, 0.8f * hintA));
     }
 
     // ---------------- the start menu ----------------
@@ -1862,7 +1863,7 @@ public class GameManager : MonoBehaviour
         GUI.color = old;
     }
 
-    // The Module 1 buttons, laid out like the panel: S1 S2 S3 / S4 S5 S6 / S7 S8 S9.
+    // The Module 1 buttons, laid out like the panel: S1 S4 S7 / S2 S5 S8 / S3 S6 S9.
     // Each card: the S number, the action, and what it does in the menu and in the game.
     private string[] cellTexts;
 
