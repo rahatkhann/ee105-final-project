@@ -1,11 +1,39 @@
-# ee105-final-project
-EE 105 final project: demo board steering wheel controller for a Unity lane runner game
+# EE 105 Final Project: Steering Wheel Controller for a Unity Game
+Team 9. The EE 105 demo board (Arduino Nano 33 BLE Sense) is used as a steering wheel for a
+Subway Surfers-style lane runner made in Unity. Turning the board changes lanes, tilting it jumps or
+ducks, and the Module 1 touch-panel buttons work the menus.
 
 ## Folders
-- `arduino/WheelController` - the wheel: reads the motion sensor and sends LEFT, RIGHT, JUMP, DUCK over USB
-- `arduino/WheelAxisTest` - prints raw sensor values, for checking the board
-- `unity-scripts` - the C# scripts in the Unity game (the full project is shared through Unity Version Control)
-- `python-test-game` - a quick pygame version for testing the wheel without Unity
+- `arduino/WheelController/WheelController.ino` - the wheel: reads the LSM9DS1 motion sensor, runs the
+  5-pose calibration, and sends LEFT, RIGHT, JUMP, DUCK (and button presses as `BTN <word>`) over USB
+- `arduino/WheelAxisTest/WheelAxisTest.ino` - prints raw sensor values, for checking the board
+- `unity-scripts/` - all C# scripts of the Unity game (they go in `Assets/New` of the Unity project).
+  `CHANGES.md` lists what changed in each version. The full Unity project is shared through Unity Version Control.
+- `python-test-game/wheel_game.py` - a quick pygame version for testing the wheel without Unity
+
+## The game
+- Start menu: Play, Level (Forest, City, USC), Difficulty (Easy, Medium, Hard), Settings, How to Play
+- Obstacle patterns: low bars (jump), high bars (duck), walls and long trains (change lane),
+  full-width bars, and on Hard, combos that need a lane change and a jump or duck
+- The wheel calibrates once when the game starts, with the steps shown on screen
+- Everything is built from code (no imported assets): road, scenery, car, obstacles, menu (OnGUI)
+
+| Script | What it does |
+| --- | --- |
+| `WheelInput.cs` | Serial connection to the wheel (background thread), calibration handshake, keyboard input |
+| `GameManager.cs` | Game states, score, speed, difficulty, levels, menu, How to Play, calibration screen, HUD |
+| `PlayerController.cs` | The car: lanes, jump, duck, crash; sends `x` to flash the board's LED on a crash |
+| `ObstacleSpawner.cs` / `Obstacle.cs` | Obstacle patterns and moving / removing obstacles |
+| `RoadBuilder.cs` | Endless road and the Forest / City / USC scenery |
+| `CameraFollow.cs` | Smooth camera, shake on crash |
+| `RenderSettingsSetup.cs` | Frame rate, anti-aliasing, shadows, fog, post-processing per level |
+
+## Unity setup (Unity 6, URP)
+- Edit > Project Settings > Player > Other Settings: **Api Compatibility Level = .NET Framework**
+  (needed for `System.IO.Ports`) and **Active Input Handling = Both**
+- Scene objects: Player (cube with PlayerController), GameManager, RoadBuilder, ObstacleSpawner,
+  WheelInput, Main Camera, and a Global Volume for post-processing
+- If obstacles are created but not visible, turn off **GPU Resident Drawer** in the URP asset
 
 ## Playing with the wheel
 1. In the Arduino IDE, install the **Arduino_LSM9DS1** library. The demo board's Arduino is a
